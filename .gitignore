@@ -1,0 +1,18 @@
+# Python & PyInstaller 构建临时文件
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+release_packages/
+*.spec
+
+# 系统与编辑器文件
+.DS_Store
+*/.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 本地运行配置
+.sim_ws_config.json

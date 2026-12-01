@@ -1,0 +1,1038 @@
+# -*- coding: utf-8 -*-
+"""
+雨落倾城 BYD 5.1 仿智驾仪表 - 1:1 全车信号与全图标总控台 (ControlPanel v3.0)
+支持控制每一个顶栏/底栏元素、每一个指示灯与43路故障轮巡灯、左侧9张卡片、右侧4张卡片、智驾3D、红绿灯、弹窗与充电行程。
+"""
+
+import math
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QTabWidget,
+    QLabel, QSlider, QPushButton, QComboBox, QCheckBox, QGroupBox,
+    QScrollArea, QLineEdit, QSpinBox, QDoubleSpinBox, QFrame
+)
+from PySide6.QtCore import Qt, Signal, QTimer
+
+
+DARK_STYLE = """
+QWidget {
+    background-color: #15181e;
+    color: #e2e8f0;
+    font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", "Helvetica Neue", sans-serif;
+    font-size: 12px;
+}
+QTabWidget::pane {
+    border: 1px solid #262c36;
+    border-radius: 6px;
+    background: #181c24;
+    padding: 3px;
+}
+QTabBar::tab {
+    background: #1e232d;
+    color: #94a3b8;
+    padding: 5px 8px;
+    margin-right: 2px;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+}
+QTabBar::tab:selected {
+    background: #2563eb;
+    color: #ffffff;
+    font-weight: bold;
+}
+QGroupBox {
+    border: 1px solid #28303d;
+    border-radius: 6px;
+    margin-top: 9px;
+    padding-top: 9px;
+    font-weight: bold;
+    color: #93c5fd;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 4px;
+}
+QPushButton {
+    background-color: #242b38;
+    border: 1px solid #334155;
+    border-radius: 5px;
+    padding: 4px 7px;
+    color: #e2e8f0;
+}
+QPushButton:hover {
+    background-color: #2f3a4d;
+    border-color: #60a5fa;
+}
+QPushButton:pressed {
+    background-color: #1d4ed8;
+}
+QPushButton:checked {
+    background-color: #2563eb;
+    border-color: #60a5fa;
+    color: #ffffff;
+    font-weight: bold;
+}
+QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {
+    background-color: #1e2430;
+    border: 1px solid #334155;
+    border-radius: 4px;
+    padding: 3px 5px;
+    color: #f1f5f9;
+}
+QSlider::groove:horizontal {
+    height: 6px;
+    background: #28303d;
+    border-radius: 3px;
+}
+QSlider::handle:horizontal {
+    background: #3b82f6;
+    border: 1px solid #93c5fd;
+    width: 14px;
+    margin: -4px 0;
+    border-radius: 7px;
+}
+QSlider::sub-page:horizontal {
+    background: #2563eb;
+    border-radius: 3px;
+}
+"""
+
+
+class ControlPanel(QWidget):
+    reloadRequested = Signal()
+    componentChanged = Signal(str)
+    leftCardChanged = Signal(int)
+    rightCardChanged = Signal(int)
+    clusterPropChanged = Signal(str, object)
+    wsBroadcastRequested = Signal(str)
+
+    def __init__(self, ds, save_settings, parent=None):
+        super().__init__(parent)
+        self.ds = ds
+        self.save_settings = save_settings
+        self.setStyleSheet(DARK_STYLE)
+
+        self._sim_tick = 0
+        self._polling_cbs = []
+
+        self._drive_timer = QTimer(self)
+        self._drive_timer.setInterval(200)
+        self._drive_timer.timeout.connect(self._on_drive_sim_tick)
+
+        self._tl_timer = QTimer(self)
+        self._tl_timer.setInterval(1000)
+        self._tl_timer.timeout.connect(self._on_tl_tick)
+
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(5, 5, 5, 5)
+        root.setSpacing(5)
+
+        # 1. 一键实车场景
+        scene_box = QGroupBox("🚗 一键上车实车工况")
+        sg = QGridLayout(scene_box)
+        sg.setSpacing(4)
+
+        presets = [
+            ("🌃 夜间智驾(默认)", self.preset_night_elevated),
+            ("☀️ 白天城市巡航", self.preset_day_city),
+            ("🔥 SPORT运动模式", self.preset_sport_hev),
+            ("⚡ 直流快充界面", self.preset_charging),
+            ("🔧 黄色扳手保养", self.preset_maintenance_popup),
+            ("🏁 熄火行程总结", self.preset_power_off_trip),
+        ]
+        for idx, (label, fn) in enumerate(presets):
+            b = QPushButton(label)
+            b.clicked.connect(fn)
+            sg.addWidget(b, idx // 3, idx % 3)
+
+        self.btn_auto_drive = QPushButton("▶️ 启动实车动态行驶演示 (车速/功率/转速/红绿灯自动联动)")
+        self.btn_auto_drive.setCheckable(True)
+        self.btn_auto_drive.toggled.connect(self._toggle_auto_drive)
+        sg.addWidget(self.btn_auto_drive, 2, 0, 1, 3)
+        root.addWidget(scene_box)
+
+        # 2. 五大分页总控
+        tabs = QTabWidget()
+        tabs.addTab(self._wrap_scroll(self._build_core_tab()), "核心表盘")
+        tabs.addTab(self._wrap_scroll(self._build_lights_tab()), "全套指示灯")
+        tabs.addTab(self._wrap_scroll(self._build_menus_tab()), "左右菜单")
+        tabs.addTab(self._wrap_scroll(self._build_adas_tl_tab()), "智驾/红绿灯")
+        tabs.addTab(self._wrap_scroll(self._build_popup_trip_tab()), "弹窗/充电")
+        root.addWidget(tabs, 1)
+
+    def _wrap_scroll(self, widget):
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setWidget(widget)
+        return sc
+
+    # =========================================================================
+    # Tab 1: 核心表盘 (方位、时间、温度、驾驶模式、挡位、车速、电油续航、总里程)
+    # =========================================================================
+    def _build_core_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        # 1. 电源、昼夜、驾驶模式、车型
+        g_top = QGroupBox("🧭 顶栏状态：电源 / 昼夜 / 驾驶模式 / 方位 / 时间 / 温度")
+        gl = QGridLayout(g_top)
+
+        self.cb_power = QComboBox()
+        self.cb_power.addItems(["ON 点火上电", "OFF 熄火下电"])
+        self.cb_power.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("powerGear", 2 if i == 0 else 0)
+        )
+        gl.addWidget(QLabel("电源:"), 0, 0)
+        gl.addWidget(self.cb_power, 0, 1)
+
+        self.cb_day_night = QComboBox()
+        self.cb_day_night.addItems(["🌙 黑夜模式 (Night)", "☀️ 白天模式 (Day)"])
+        self.cb_day_night.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("dayNightMode", 2 if i == 0 else 1)
+        )
+        gl.addWidget(QLabel("昼夜:"), 0, 2)
+        gl.addWidget(self.cb_day_night, 0, 3)
+
+        self.cb_drive_mode = QComboBox()
+        self._drive_modes = [
+            ("标准 (NORMAL)", 1), ("经济 (ECO)", 2), ("运动 (SPORT)", 3),
+            ("雪地 (SNOW)", 4), ("沙地 (SAND)", 5), ("泥泞 (MUD)", 6),
+            ("山地 (MOUNTAIN)", 7), ("智能 (SMART)", 9), ("自定义 (CUSTOM)", 10),
+            ("极限续航 (MAX)", 13),
+        ]
+        for txt, _ in self._drive_modes:
+            self.cb_drive_mode.addItem(txt)
+        self.cb_drive_mode.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("driveMode", self._drive_modes[i][1])
+        )
+        gl.addWidget(QLabel("驾驶模式:"), 1, 0)
+        gl.addWidget(self.cb_drive_mode, 1, 1)
+
+        self.cb_veh_type = QComboBox()
+        self.cb_veh_type.addItems(["DM-i 混动 (电+油)", "EV 纯电 (单电表)"])
+        self.cb_veh_type.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("vehicleType", 3 if i == 0 else 0)
+        )
+        gl.addWidget(QLabel("动力类型:"), 1, 2)
+        gl.addWidget(self.cb_veh_type, 1, 3)
+
+        # 东南西北方位
+        self.cb_dir = QComboBox()
+        self._dirs = [
+            ("隐藏 (0)", 0), ("北 (1)", 1), ("东北 (2)", 2), ("东 (3)", 3), ("东南 (4)", 4),
+            ("南 (5)", 5), ("西南 (6)", 6), ("西 (7)", 7), ("西北 (8)", 8),
+        ]
+        for txt, _ in self._dirs:
+            self.cb_dir.addItem(txt)
+        self.cb_dir.setCurrentIndex(4)
+        self.cb_dir.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("direction", self._dirs[i][1])
+        )
+        gl.addWidget(QLabel("指南针方位:"), 2, 0)
+        gl.addWidget(self.cb_dir, 2, 1)
+
+        # 时间制式
+        self.cb_time_fmt = QComboBox()
+        self.cb_time_fmt.addItems(["24小时制", "12小时制(上下午)", "隐藏时间"])
+        self.cb_time_fmt.currentIndexChanged.connect(self._on_time_fmt_changed)
+        gl.addWidget(QLabel("顶栏时间:"), 2, 2)
+        gl.addWidget(self.cb_time_fmt, 2, 3)
+
+        # 车外温度
+        self.sp_temp = QSpinBox()
+        self.sp_temp.setRange(-40, 60)
+        self.sp_temp.setValue(23)
+        self.sp_temp.setSuffix(" °C")
+        self.sp_temp.valueChanged.connect(lambda v: self.ds.set_value("outsideTemperatureVal", int(v)))
+        chk_temp = QCheckBox("显示温度")
+        chk_temp.setChecked(True)
+        chk_temp.toggled.connect(lambda c: self.ds.set_value("outsideTemperatureVisible", 1 if c else 0))
+        gl.addWidget(QLabel("车外温度:"), 3, 0)
+        gl.addWidget(self.sp_temp, 3, 1)
+        gl.addWidget(chk_temp, 3, 2, 1, 2)
+
+        lay.addWidget(g_top)
+
+        # 2. 挡位与驻车联动
+        g_gear = QGroupBox("⚙️ 挡位控制 (P / R / N / D) & 样式切换")
+        gr = QGridLayout(g_gear)
+        gear_row = QHBoxLayout()
+        self._gear_btns = {}
+        for label, gval in [("P 驻车", 1), ("R 倒车", 2), ("N 空挡", 3), ("D 前进", 4)]:
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setChecked(gval == 4)
+            b.clicked.connect(lambda checked, v=gval: self._set_gear(v))
+            self._gear_btns[gval] = b
+            gear_row.addWidget(b)
+        gr.addLayout(gear_row, 0, 0, 1, 4)
+
+        cb_gear_style = QComboBox()
+        cb_gear_style.addItems(["7.0 底栏 PRND 横排挡位", "5.1 顶栏独立挡位图标"])
+        cb_gear_style.currentIndexChanged.connect(
+            lambda i: self.clusterPropChanged.emit("dangwei", 1 if i == 0 else 0)
+        )
+        gr.addWidget(QLabel("挡位样式:"), 1, 0)
+        gr.addWidget(cb_gear_style, 1, 1, 1, 3)
+        lay.addWidget(g_gear)
+
+        # 3. 车速、功率、转速、SOC、油量、总里程
+        g_val = QGroupBox("📊 速度 / 功率 / 转速 / 油电续航 / 总里程 ODO")
+        vl = QGridLayout(g_val)
+        self.sl_speed, self.lb_speed = self._add_slider(
+            vl, 0, "车速(km/h)", 0, 220, 68, lambda v: self.ds.set_value("speed", int(v))
+        )
+        self.sl_power, self.lb_power = self._add_slider(
+            vl, 1, "瞬时功率(kW)", -60, 160, 22, self._on_kw_changed
+        )
+        self.sl_motor_rpm, _ = self._add_slider(
+            vl, 2, "电机转速(RPM)", 0, 12000, 4680, lambda v: self.clusterPropChanged.emit("frontMotorRpm", int(v))
+        )
+        self.sl_eng_rpm, _ = self._add_slider(
+            vl, 3, "发动机转速", 0, 6000, 0, self._on_eng_rpm_changed
+        )
+        self.sl_soc, _ = self._add_slider(
+            vl, 4, "电量 SOC(%)", 0, 100, 86,
+            lambda v: (self.ds.set_value("powerBatterySoc", int(v)), self.ds.set_value("energyFlowBattery", int(v)))
+        )
+        self.sl_soc_mile, _ = self._add_slider(
+            vl, 5, "纯电续航(km)", 0, 600, 105, lambda v: self.ds.set_value("socMile", int(v))
+        )
+        self.sl_fuel_pct, _ = self._add_slider(
+            vl, 6, "燃油百分比(%)", 0, 100, 78, lambda v: self.ds.set_value("fuelPercent", int(v))
+        )
+        self.sl_fuel_mile, _ = self._add_slider(
+            vl, 7, "燃油续航(km)", 0, 1200, 695, lambda v: self.ds.set_value("fuelMile", int(v))
+        )
+
+        cb_licheng = QCheckBox("底栏同时显示分项续航/油百分比 (licheng=1)")
+        cb_licheng.toggled.connect(lambda c: self.clusterPropChanged.emit("licheng", 1 if c else 0))
+        vl.addWidget(cb_licheng, 8, 0, 1, 4)
+
+        self.cb_odo_type = QComboBox()
+        self.cb_odo_type.addItems(["总里程 (1)", "里程1 (2)", "里程2 (3)", "HEV里程 (4)", "EV里程 (5)", "隐藏 (0)"])
+        odo_vals = [1, 2, 3, 4, 5, 0]
+        self.cb_odo_type.currentIndexChanged.connect(lambda i: self.ds.set_value("odoIndex", odo_vals[i]))
+        self.sp_odo = QSpinBox()
+        self.sp_odo.setRange(0, 999999)
+        self.sp_odo.setValue(18560)
+        self.sp_odo.setSuffix(" km")
+        self.sp_odo.valueChanged.connect(lambda v: self.ds.set_value("odoValue", int(v)))
+        vl.addWidget(QLabel("右下里程:"), 9, 0)
+        vl.addWidget(self.cb_odo_type, 9, 1)
+        vl.addWidget(self.sp_odo, 9, 2, 1, 2)
+
+        lay.addWidget(g_val)
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # Tab 2: 全套指示灯 (所有常驻灯 + 驻车EPB/AVH + 安全带 + 近远光 + 轮巡故障灯)
+    # =========================================================================
+    def _build_lights_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        # 1. 转向、EV/HEV、OK、驻车、安全带、近远光
+        g_perm = QGroupBox("💡 常驻指示灯 (转向 / 近远光 / EV·HEV / 安全带 / 驻车情况)")
+        pl = QGridLayout(g_perm)
+
+        self.btn_lturn = QPushButton("⬅️ 左转向灯")
+        self.btn_lturn.setCheckable(True)
+        self.btn_lturn.toggled.connect(self._on_left_turn)
+        self.btn_rturn = QPushButton("➡️ 右转向灯")
+        self.btn_rturn.setCheckable(True)
+        self.btn_rturn.toggled.connect(self._on_right_turn)
+        self.btn_hazard = QPushButton("⚠️ 双闪应急灯")
+        self.btn_hazard.setCheckable(True)
+        self.btn_hazard.toggled.connect(self._on_hazard)
+        pl.addWidget(self.btn_lturn, 0, 0)
+        pl.addWidget(self.btn_rturn, 0, 1)
+        pl.addWidget(self.btn_hazard, 0, 2)
+
+        # 常用常驻图标独立开关
+        perm_switches = [
+            ("OK Ready灯", "okLight", True, None),
+            ("绿 EV 灯", "evLight", True, None),
+            ("HEV 混动灯", "hevLight", False, None),
+            ("示宽小灯", "smallOrSwitchLight", True, "posBeamState"),
+            ("近光灯", "lowBeamLight", True, "dippedBeamState"),
+            ("远光灯", "highBeamLight", False, "highBeamState"),
+            ("智能远近光", "hmaFarNearIndicatorLight", False, None),
+            ("后雾灯", "rearFogLight", False, "rearFogBeamState"),
+            ("充电枪连接灯", "chargeConnectLight", False, None),
+            ("安全带未系(红)", "seatBeltLight", False, None),
+            ("EPB电子驻车(P)", "epbStatusLight", False, None),
+            ("制动系统故障(!)", "brakeFaultLight", False, None),
+        ]
+        self._perm_checkboxes = {}
+        for idx, (label, prop, def_on, beam_prop) in enumerate(perm_switches):
+            cb = QCheckBox(label)
+            cb.setChecked(def_on)
+            def _make_handler(p, bp):
+                def _h(checked):
+                    self.ds.set_value(p, 1 if checked else 0)
+                    if bp:
+                        self.ds.set_value(bp, 1 if checked else 0)
+                return _h
+            cb.toggled.connect(_make_handler(prop, beam_prop))
+            self._perm_checkboxes[prop] = cb
+            pl.addWidget(cb, 1 + idx // 3, idx % 3)
+
+        # 自动驻车 AVH 状态 (灭 / 白色待命 / 绿色激活) + 安全带闪烁模式 + 限速牌
+        row_avh = 5
+        cb_avh = QComboBox()
+        cb_avh.addItems(["AVH 绿色激活", "AVH 白色待命", "AVH 关闭"])
+        cb_avh.currentIndexChanged.connect(self._on_avh_changed)
+        pl.addWidget(QLabel("自动驻车AVH:"), row_avh, 0)
+        pl.addWidget(cb_avh, row_avh, 1, 1, 2)
+
+        chk_tsr = QCheckBox("限速牌识别")
+        chk_tsr.setChecked(True)
+        chk_tsr.toggled.connect(lambda c: self.ds.set_value("limitTrafficSignRecognitionLight", 1 if c else 0))
+        sp_tsr = QSpinBox()
+        sp_tsr.setRange(20, 140)
+        sp_tsr.setSingleStep(10)
+        sp_tsr.setValue(80)
+        sp_tsr.valueChanged.connect(lambda v: self.ds.set_value("limitTrafficSymbolValue", int(v)))
+        pl.addWidget(chk_tsr, row_avh + 1, 0)
+        pl.addWidget(QLabel("限速值:"), row_avh + 1, 1)
+        pl.addWidget(sp_tsr, row_avh + 1, 2)
+
+        lay.addWidget(g_perm)
+
+        # 2. 43路故障与功能轮巡指示灯 (左右 B1~B6 槽位真实轮巡)
+        g_poll = QGroupBox("⚠️ 故障与状态轮巡灯 (真实6槽位B1~B6自动排布/轮播)")
+        ql = QGridLayout(g_poll)
+
+        btn_all_on = QPushButton("🔆 一键全亮自检 (检视全部图标)")
+        btn_all_on.clicked.connect(lambda: self._set_all_polling(True))
+        btn_all_off = QPushButton("🌑 一键全部熄灭")
+        btn_all_off.clicked.connect(lambda: self._set_all_polling(False))
+        ql.addWidget(btn_all_on, 0, 0, 1, 2)
+        ql.addWidget(btn_all_off, 0, 2)
+
+        polling_items = [
+            ("前雾灯", "frontFogLight"),
+            ("主警告三角!", "masterAlert"),
+            ("胎压故障", "tireFaultLight"),
+            ("ABS防抱死", "absLight"),
+            ("ESP车身稳定", "espFaultLight"),
+            ("ESP OFF", "espOffLight"),
+            ("安全气囊SRS", "srsLight"),
+            ("发动机故障", "engineLight"),
+            ("动力系统故障", "powerSysFaultLight"),
+            ("动力电池故障", "powerBattaryFaultLight"),
+            ("动力电池过热", "powerBattaryOverheatLight"),
+            ("电机过热", "motorOverheatLight"),
+            ("低压蓄电池", "lvpsLight"),
+            ("转向助力EPS", "epsFaultLight"),
+            ("水温过高", "coolantLight"),
+            ("功率受限龟灯", "powerLimitLight"),
+            ("陡坡缓降HDC", "steepDescentLight"),
+            ("AEB紧急制动", "aebIndicatorLight"),
+            ("LKA车道保持", "lkaIndicatorLight"),
+            ("BSD盲区监测", "bsdIndicatorLight"),
+            ("DMS疲劳监测", "dmsLight"),
+            ("智能钥匙故障", "smartKeyLight"),
+            ("对外放电灯", "dischargeLight"),
+            ("儿童遗忘提醒", "childMonitorLight"),
+        ]
+        self._polling_cbs.clear()
+        for idx, (label, prop) in enumerate(polling_items):
+            cb = QCheckBox(label)
+            cb.toggled.connect(lambda c, p=prop: self.ds.set_value(p, 1 if c else 0))
+            self._polling_cbs.append(cb)
+            ql.addWidget(cb, 1 + idx // 3, idx % 3)
+
+        lay.addWidget(g_poll)
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # Tab 3: 左右菜单卡片 & 胎压 & 音乐 & 导航
+    # =========================================================================
+    def _build_menus_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        # 1. 左侧 9 张卡片切换 + 方向盘按键
+        g_left = QGroupBox("⬅️ 左侧行车信息菜单 (9张卡片直达)")
+        ll = QGridLayout(g_left)
+
+        self.cb_left_card = QComboBox()
+        self.cb_left_card.addItems([
+            "0 - 胎压监测 (四轮胎压+胎温)",
+            "1 - 最近50公里平均能耗",
+            "2 - 累计平均能耗",
+            "3 - 瞬时油耗圆弧表",
+            "4 - 累计燃油消耗 & 外接充电量",
+            "5 - 左侧多媒体小卡",
+            "6 - 实时功率动态曲线 (7.0卡片)",
+            "7 - 全景动态能量流小车",
+            "8 - 电机/发动机转速表卡片",
+        ])
+        self.cb_left_card.currentIndexChanged.connect(lambda i: self.leftCardChanged.emit(i))
+        ll.addWidget(QLabel("选择左卡:"), 0, 0)
+        ll.addWidget(self.cb_left_card, 0, 1, 1, 3)
+
+        chk_left_vis = QCheckBox("显示左侧卡片")
+        chk_left_vis.setChecked(True)
+        chk_left_vis.toggled.connect(lambda c: self.clusterPropChanged.emit("leftinfoEnabled", 1 if c else 0))
+        ll.addWidget(chk_left_vis, 1, 0, 1, 2)
+
+        btn_l_roll = QPushButton("🔄 模拟左菜单键轮换")
+        btn_l_roll.clicked.connect(
+            lambda: self.ds.emit_plugin_msg(self.ds.get_value("SEND_MSG_ID_LEFT_KEY_MENU_PRESS", 2), 1)
+        )
+        ll.addWidget(btn_l_roll, 1, 2, 1, 2)
+        lay.addWidget(g_left)
+
+        # 2. 右侧 4 张卡片切换
+        g_right = QGroupBox("➡️ 右侧多媒体 / 导航 / 设置 / 加速计时菜单")
+        rl = QGridLayout(g_right)
+
+        self.cb_right_card = QComboBox()
+        self.cb_right_card.addItems([
+            "0 - 多媒体卡片 (专辑封面/汽水音乐/歌名)",
+            "1 - 导航卡片 (路口转向箭头+路名+距离)",
+            "2 - 超速提醒设置卡片",
+            "3 - 百公里加速计时器卡片",
+        ])
+        self.cb_right_card.currentIndexChanged.connect(lambda i: self.rightCardChanged.emit(i))
+        rl.addWidget(QLabel("选择右卡:"), 0, 0)
+        rl.addWidget(self.cb_right_card, 0, 1, 1, 3)
+
+        # 多媒体控制
+        self.cb_media_src = QComboBox()
+        self._media_sources = [
+            ("汽水音乐 (0x21)", 0x21), ("Apple Music (0x22)", 0x22),
+            ("Bilibili (0x23)", 0x23), ("QQ音乐 (0x15)", 0x15),
+            ("网易云音乐 (0x14)", 0x14), ("酷狗音乐 (0xD)", 0xD),
+            ("蓝牙音乐 (0x6)", 0x6), ("FM收音机 (0x7)", 0x7),
+        ]
+        for lbl, _ in self._media_sources:
+            self.cb_media_src.addItem(lbl)
+        self.cb_media_src.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("mediaSourceType", self._media_sources[i][1])
+        )
+        rl.addWidget(QLabel("音乐音源:"), 1, 0)
+        rl.addWidget(self.cb_media_src, 1, 1, 1, 3)
+
+        ed_song = QLineEdit("晚风心里吹")
+        ed_song.textChanged.connect(lambda t: self.ds.set_value("mediaTitle", t))
+        ed_singer = QLineEdit("阿细")
+        ed_singer.textChanged.connect(lambda t: self.ds.set_value("mediaMusicSigner", t))
+        rl.addWidget(QLabel("歌曲:"), 2, 0)
+        rl.addWidget(ed_song, 2, 1)
+        rl.addWidget(QLabel("歌手:"), 2, 2)
+        rl.addWidget(ed_singer, 2, 3)
+
+        chk_btm_music = QCheckBox("底栏同步显示歌名图标 (meiti=1)")
+        chk_btm_music.toggled.connect(lambda c: self.clusterPropChanged.emit("meiti", 1 if c else 0))
+        chk_pause = QCheckBox("音乐暂停态")
+        chk_pause.toggled.connect(lambda c: self.ds.set_value("multimediaPlayStatus", 2 if c else 1))
+        rl.addWidget(chk_btm_music, 3, 0, 1, 2)
+        rl.addWidget(chk_pause, 3, 2, 1, 2)
+
+        # 导航参数控制
+        cb_navi_mode = QComboBox()
+        cb_navi_mode.addItems(["简易导航卡片 (2)", "关闭导航 (1)", "小屏导航 (3)", "全屏导航 (4)"])
+        navi_vals = [2, 1, 3, 4]
+        cb_navi_mode.currentIndexChanged.connect(
+            lambda i: (self.ds.set_value("naviType", navi_vals[i]), self.clusterPropChanged.emit("navimod", navi_vals[i]))
+        )
+        rl.addWidget(QLabel("导航模式:"), 4, 0)
+        rl.addWidget(cb_navi_mode, 4, 1)
+
+        sp_nav_dis = QSpinBox()
+        sp_nav_dis.setRange(0, 50000)
+        sp_nav_dis.setSingleStep(50)
+        sp_nav_dis.setValue(360)
+        sp_nav_dis.setSuffix(" m")
+        sp_nav_dis.valueChanged.connect(lambda v: self.ds.set_value("nextRoadDisAuto", int(v)))
+        rl.addWidget(QLabel("路口距离:"), 4, 2)
+        rl.addWidget(sp_nav_dis, 4, 3)
+
+        ed_road = QLineEdit("深南大道")
+        ed_road.textChanged.connect(lambda t: self.ds.set_value("nextRoadName", t))
+        cb_turn_icon = QComboBox()
+        self._turn_icons = [("右转 (2)", 2), ("左转 (1)", 1), ("直行 (11)", 11), ("左前方 (4)", 4), ("右前方 (6)", 6)]
+        for txt, _ in self._turn_icons:
+            cb_turn_icon.addItem(txt)
+        cb_turn_icon.currentIndexChanged.connect(
+            lambda i: self.ds.set_value("turnIconId", self._turn_icons[i][1])
+        )
+        rl.addWidget(QLabel("下个路名:"), 5, 0)
+        rl.addWidget(ed_road, 5, 1)
+        rl.addWidget(QLabel("转向标:"), 5, 2)
+        rl.addWidget(cb_turn_icon, 5, 3)
+
+        lay.addWidget(g_right)
+
+        # 3. 四轮胎压实时调节
+        g_tpms = QGroupBox("🛞 四轮胎压数值 (bar) 与低压告警模拟")
+        tl = QGridLayout(g_tpms)
+        for idx, (lbl, v_prop, c_prop) in enumerate([
+            ("左前 LF", "lfTirePressureValue", "lfTirePressureColor"),
+            ("右前 RF", "rfTirePressureValue", "rfTirePressureColor"),
+            ("左后 LR", "lrTirePressureValue", "lrTirePressureColor"),
+            ("右后 RR", "rrTirePressureValue", "rrTirePressureColor"),
+        ]):
+            sp = QDoubleSpinBox()
+            sp.setRange(1.0, 3.5)
+            sp.setSingleStep(0.1)
+            sp.setDecimals(1)
+            sp.setValue(2.5)
+            def _make_tp(vp, cp):
+                def _upd(val):
+                    self.ds.set_value(vp, f"{val:.1f}")
+                    self.ds.set_value(cp, 3 if val < 1.8 else (2 if val < 2.1 else 1))
+                return _upd
+            sp.valueChanged.connect(_make_tp(v_prop, c_prop))
+            tl.addWidget(QLabel(lbl), idx // 2, (idx % 2) * 2)
+            tl.addWidget(sp, idx // 2, (idx % 2) * 2 + 1)
+        lay.addWidget(g_tpms)
+
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # Tab 4: 智驾 3D & 高阶红绿灯 & 车门
+    # =========================================================================
+    def _build_adas_tl_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        g_adas = QGroupBox("🤖 ACC / ICC / NOA 智驾状态与跟车时距")
+        al = QGridLayout(g_adas)
+
+        cb_acc = QComboBox()
+        cb_acc.addItems(["激活-绿/蓝 (5)", "待命-白 (1)", "故障-橙 (2)", "关闭 (0)"])
+        acc_vals = [5, 1, 2, 0]
+        cb_acc.currentIndexChanged.connect(
+            lambda i: (
+                self.ds.set_value("accIndicatorLight", 0 if acc_vals[i] == 0 else 1),
+                self.ds.set_value("accIndicatorLightColor", acc_vals[i]),
+                self.ds.set_value("accSpeedLight", 0 if acc_vals[i] == 0 else 1),
+            )
+        )
+        al.addWidget(QLabel("ACC状态:"), 0, 0)
+        al.addWidget(cb_acc, 0, 1)
+
+        cb_noa = QComboBox()
+        cb_noa.addItems(["ICC 激活 (3)", "NOA 领航激活 (8)", "ICC 待命 (1)", "NOA 待命 (7)", "关闭 (0)"])
+        noa_vals = [3, 8, 1, 7, 0]
+        cb_noa.currentIndexChanged.connect(lambda i: self.ds.set_value("noaIccLkcLight", noa_vals[i]))
+        al.addWidget(QLabel("领航图标:"), 0, 2)
+        al.addWidget(cb_noa, 0, 3)
+
+        self._add_slider(al, 1, "ACC巡航时速", 30, 150, 80,
+            lambda v: (self.ds.set_value("accSpeedValue", int(v)), self.ds.set_value("accTargetSpeed", int(v))))
+
+        cb_gap = QComboBox()
+        cb_gap.addItems(["关闭弹窗 (0)", "1格时距", "2格时距", "3格时距", "4格时距"])
+        cb_gap.currentIndexChanged.connect(lambda i: self.ds.set_value("carTimeDisLevel", i))
+        al.addWidget(QLabel("跟车时距:"), 2, 0)
+        al.addWidget(cb_gap, 2, 1)
+
+        cb_lchg = QComboBox()
+        cb_lchg.addItems(["无变道", "向左变道", "向右变道"])
+        cb_lchg.currentIndexChanged.connect(lambda i: self.ds.set_value("laneChangeAnimationDirection", i))
+        al.addWidget(QLabel("变道动画:"), 2, 2)
+        al.addWidget(cb_lchg, 2, 3)
+
+        lay.addWidget(g_adas)
+
+        # 3D 自车模型与视角
+        g_3d = QGroupBox("🚘 3D 车模 / 视角 / 环绕雷达")
+        dl = QGridLayout(g_3d)
+        cb_carmod = QComboBox()
+        cb_carmod.addItems([
+            "SA5H (纯白宋L默认)", "HA3H (汉)", "SA3H (宋Pro)",
+            "ST (唐)", "SC2E (海豚)", "SC3E (海豹)", "HXH (夏)"
+        ])
+        cb_carmod.currentTextChanged.connect(lambda t: self.clusterPropChanged.emit("carmod", t.split(" ")[0]))
+        dl.addWidget(QLabel("3D车模:"), 0, 0)
+        dl.addWidget(cb_carmod, 0, 1, 1, 3)
+
+        cb_cam = QComboBox()
+        cb_cam.addItems(["0 - 预设固定", "1 - 自定义镜头", "2 - 动态追随(默认)", "3 - 智驾远景"])
+        cb_cam.setCurrentIndex(2)
+        cb_cam.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("cammod", i))
+        dl.addWidget(QLabel("镜头视角:"), 1, 0)
+        dl.addWidget(cb_cam, 1, 1, 1, 3)
+
+        chk_radar = QCheckBox("开启 3D 环绕雷达探测线")
+        chk_radar.toggled.connect(lambda c: self.clusterPropChanged.emit("carmodradar", 1 if c else 0))
+        chk_blue = QCheckBox("智驾小蓝灯")
+        chk_blue.setChecked(True)
+        chk_blue.toggled.connect(lambda c: self.clusterPropChanged.emit("blueight", 1 if c else 0))
+        dl.addWidget(chk_radar, 2, 0, 1, 2)
+        dl.addWidget(chk_blue, 2, 2, 1, 2)
+
+        cb_scene = QComboBox()
+        cb_scene.addItems(["0 - 5.1仿智驾管线 (支持壁纸/运镜/小蓝灯/雷达)", "1 - 原厂SR管线 (MainADAS_SR)"])
+        cb_scene.currentIndexChanged.connect(lambda i: self.ds.set_value("adasScene", 0 if i == 0 else 1))
+        dl.addWidget(QLabel("3D管线:"), 3, 0)
+        dl.addWidget(cb_scene, 3, 1, 1, 3)
+        lay.addWidget(g_3d)
+
+        # 高阶红绿灯 (严格按 BYD 原生色值: 0=灭, 3=红灯, 2=黄灯, 4=绿灯!)
+        g_tl = QGroupBox("🚦 高阶悬浮胶囊红绿灯 (原生 3红 / 2黄 / 4绿 编码)")
+        tl = QGridLayout(g_tl)
+        self._tl_color_vals = [0, 3, 2, 4]  # 0:灭, 3:红, 2:黄, 4:绿
+
+        self.cb_tl_left = QComboBox()
+        self.cb_tl_left.addItems(["灭", "🔴 红灯", "🟡 黄灯", "🟢 绿灯"])
+        self.cb_tl_left.setCurrentIndex(1)
+        self.cb_tl_left.currentIndexChanged.connect(self._apply_tl_now)
+
+        self.cb_tl_str = QComboBox()
+        self.cb_tl_str.addItems(["灭", "🔴 红灯", "🟡 黄灯", "🟢 绿灯"])
+        self.cb_tl_str.setCurrentIndex(3)
+        self.cb_tl_str.currentIndexChanged.connect(self._apply_tl_now)
+
+        self.cb_tl_right = QComboBox()
+        self.cb_tl_right.addItems(["灭", "🔴 红灯", "🟡 黄灯", "🟢 绿灯"])
+        self.cb_tl_right.setCurrentIndex(0)
+        self.cb_tl_right.currentIndexChanged.connect(self._apply_tl_now)
+
+        self.sp_tl_sec = QSpinBox()
+        self.sp_tl_sec.setRange(0, 99)
+        self.sp_tl_sec.setValue(26)
+        self.sp_tl_sec.valueChanged.connect(self._apply_tl_now)
+
+        tl.addWidget(QLabel("左转:"), 0, 0)
+        tl.addWidget(self.cb_tl_left, 0, 1)
+        tl.addWidget(QLabel("直行:"), 0, 2)
+        tl.addWidget(self.cb_tl_str, 0, 3)
+        tl.addWidget(QLabel("右转:"), 1, 0)
+        tl.addWidget(self.cb_tl_right, 1, 1)
+        tl.addWidget(QLabel("秒数:"), 1, 2)
+        tl.addWidget(self.sp_tl_sec, 1, 3)
+
+        self.btn_tl_run = QPushButton("⏱️ 开启红绿灯实时读秒循环")
+        self.btn_tl_run.setCheckable(True)
+        self.btn_tl_run.toggled.connect(lambda c: self._tl_timer.start() if c else self._tl_timer.stop())
+        tl.addWidget(self.btn_tl_run, 2, 0, 1, 4)
+        lay.addWidget(g_tl)
+
+        # 四门两盖与刹车灯
+        g_door = QGroupBox("🚪 3D 车门 / 机盖 / 制动灯状态")
+        dr = QGridLayout(g_door)
+        for idx, (lbl, prop) in enumerate([
+            ("左前门", "leftFrontDoor"), ("右前门", "rightFrontDoor"),
+            ("左后门", "leftBackDoor"), ("右后门", "rightBackDoor"),
+            ("前机盖", "frontHatchDoor"), ("后备箱", "luggageDoor"),
+            ("踩下刹车灯", "brakeBeamState"), ("倒车灯", "backCarBeamState"),
+        ]):
+            cb = QCheckBox(lbl)
+            cb.toggled.connect(lambda c, p=prop: self.ds.set_value(p, 1 if c else 0))
+            dr.addWidget(cb, idx // 4, idx % 4)
+        lay.addWidget(g_door)
+
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # Tab 5: 弹窗 / 充电 / 放电 / 熄火行程 / 赛道模式
+    # =========================================================================
+    def _build_popup_trip_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        g_pop = QGroupBox("🔔 261 报警与保养弹窗测试")
+        pl = QGridLayout(g_pop)
+
+        self.cb_popup = QComboBox()
+        self._popup_presets = [
+            ("关闭弹窗 (0x0)", 0x0),
+            ("🔧 黄色扳手-距离保养里程 (0x165)", 0x165),
+            ("🔧 黄色扳手-距离保养天数 (0x166)", 0x166),
+            ("🔧 黄色扳手-请尽快保养 (0x167)", 0x167),
+            ("🔧 EV 保养提醒 (0x198)", 0x198),
+            ("🔧 HEV 发动机保养提醒 (0x19A)", 0x19A),
+            ("🔧 定期保养提醒 (0x228)", 0x228),
+            ("🚗 车身车门状态弹窗 (0x13F)", 0x13F),
+            ("🛞 胎温胎压报警弹窗 (0x13E)", 0x13E),
+        ]
+        for name, _ in self._popup_presets:
+            self.cb_popup.addItem(name)
+        pl.addWidget(self.cb_popup, 0, 0, 1, 3)
+
+        btn_pop = QPushButton("触发弹窗")
+        btn_pop.clicked.connect(self._trigger_preset_popup)
+        pl.addWidget(btn_pop, 0, 3)
+
+        self.ed_hex_pop = QLineEdit("0x165")
+        btn_hex = QPushButton("按HEX触发")
+        btn_hex.clicked.connect(self._trigger_hex_popup)
+        btn_clr = QPushButton("清除弹窗")
+        btn_clr.clicked.connect(lambda: self.ds.set_value("commonWarningInfoId", 0))
+        pl.addWidget(self.ed_hex_pop, 1, 0, 1, 2)
+        pl.addWidget(btn_hex, 1, 2)
+        pl.addWidget(btn_clr, 1, 3)
+        lay.addWidget(g_pop)
+
+        # 全屏大界面切换：充电 / 放电 / 熄火本次行程 / 赛道模式 / 加速计时
+        g_full = QGroupBox("⚡ 全屏特种界面：充电动画 / 放电 / 熄火行程 / 赛道模式")
+        fl = QGridLayout(g_full)
+
+        self.chk_chg = QCheckBox("⚡ 开启充电全屏界面")
+        self.chk_chg.toggled.connect(lambda c: self.ds.set_value("chargeNeedDisplay", 1 if c else 0))
+        cb_chg_style = QComboBox()
+        cb_chg_style.addItems(["经典充电动画 (0)", "全新流光快充 (1)"])
+        cb_chg_style.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("chargemod", i))
+        fl.addWidget(self.chk_chg, 0, 0, 1, 2)
+        fl.addWidget(cb_chg_style, 0, 2, 1, 2)
+
+        self.chk_dischg = QCheckBox("🔌 开启 VTOL 对外放电界面")
+        self.chk_dischg.toggled.connect(lambda c: self.ds.set_value("dischargeNeedDisplay", 1 if c else 0))
+        self.chk_trip = QCheckBox("🏁 开启熄火“本次行程”总结")
+        self.chk_trip.toggled.connect(lambda c: self.ds.set_value("journeyInterfaceDisplay", 1 if c else 0))
+        fl.addWidget(self.chk_dischg, 1, 0, 1, 2)
+        fl.addWidget(self.chk_trip, 1, 2, 1, 2)
+
+        chk_track = QCheckBox("🏎️ 开启 ITAC 赛道仪表界面")
+        chk_track.toggled.connect(lambda c: self.ds.set_value("trackModeNeedDisplay", 1 if c else 0))
+        chk_timer = QCheckBox("⏱️ 开启全屏加速计时器")
+        chk_timer.toggled.connect(lambda c: self.ds.set_value("speedUpTimerInterfaceDisplay", 1 if c else 0))
+        fl.addWidget(chk_track, 2, 0, 1, 2)
+        fl.addWidget(chk_timer, 2, 2, 1, 2)
+
+        lay.addWidget(g_full)
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # 内部逻辑与联动槽函数
+    # =========================================================================
+    def _add_slider(self, layout, row, title, min_v, max_v, init_v, on_change):
+        lbl = QLabel(f"{title}: {init_v}")
+        sl = QSlider(Qt.Horizontal)
+        sl.setRange(min_v, max_v)
+        sl.setValue(init_v)
+
+        def _changed(v):
+            lbl.setText(f"{title}: {v}")
+            on_change(v)
+
+        sl.valueChanged.connect(_changed)
+        layout.addWidget(lbl, row, 0, 1, 2)
+        layout.addWidget(sl, row, 2, 1, 2)
+        return sl, lbl
+
+    def _on_time_fmt_changed(self, idx):
+        if idx == 0:
+            self.ds.set_value("timeDisplay", 1)
+            self.ds.set_value("timeFormat", 2)
+        elif idx == 1:
+            self.ds.set_value("timeDisplay", 1)
+            self.ds.set_value("timeFormat", 1)
+        else:
+            self.ds.set_value("timeDisplay", 0)
+
+    def _set_gear(self, gval):
+        for k, btn in self._gear_btns.items():
+            btn.setChecked(k == gval)
+        self.ds.set_value("gearMode", gval)
+        # P挡自动点亮红色电子驻车(P)灯，挂入R/N/D自动解除（仍可在指示灯页手动开关）
+        is_p = (gval == 1)
+        self.ds.set_value("epbStatusLight", 1 if is_p else 0)
+        if "epbStatusLight" in self._perm_checkboxes:
+            self._perm_checkboxes["epbStatusLight"].blockSignals(True)
+            self._perm_checkboxes["epbStatusLight"].setChecked(is_p)
+            self._perm_checkboxes["epbStatusLight"].blockSignals(False)
+        self.ds.set_value("backCarBeamState", 1 if gval == 2 else 0)
+
+    def _on_kw_changed(self, kw):
+        self.ds.set_value("power", float(kw))
+        pct = int(round((kw / 160.0) * 100)) if kw >= 0 else int(round((kw / 60.0) * 100))
+        self.ds.set_value("powerPersent", max(-99, min(99, pct)))
+        if kw < 0:
+            self.ds.set_value("energyFlowDirection", 4)
+            self.ds.set_value("energyFlowWheelStatus", 2)
+        else:
+            self.ds.set_value("energyFlowDirection", 1)
+            self.ds.set_value("energyFlowWheelStatus", 1)
+
+    def _on_eng_rpm_changed(self, rpm):
+        self.ds.set_value("engineSpeed", int(rpm))
+        self.clusterPropChanged.emit("engineRpm", int(rpm))
+        is_hev = rpm > 0
+        self.ds.set_value("engineColor", 1 if is_hev else 0)
+        self.ds.set_value("hevLight", 1 if is_hev else 0)
+        self.ds.set_value("evLight", 0 if is_hev else 1)
+        if "hevLight" in self._perm_checkboxes:
+            self._perm_checkboxes["hevLight"].blockSignals(True)
+            self._perm_checkboxes["hevLight"].setChecked(is_hev)
+            self._perm_checkboxes["hevLight"].blockSignals(False)
+        if "evLight" in self._perm_checkboxes:
+            self._perm_checkboxes["evLight"].blockSignals(True)
+            self._perm_checkboxes["evLight"].setChecked(not is_hev)
+            self._perm_checkboxes["evLight"].blockSignals(False)
+
+    def _on_left_turn(self, on):
+        # LightCell 原生 freq=6 即为 500ms 硬件级闪烁!
+        self.ds.set_value("leftTurnLight", 6 if on else 0)
+        self.clusterPropChanged.emit("leftTurnLightActive", bool(on))
+
+    def _on_right_turn(self, on):
+        self.ds.set_value("rightTurnLight", 6 if on else 0)
+        self.clusterPropChanged.emit("rightTurnLightActive", bool(on))
+
+    def _on_hazard(self, on):
+        self.btn_lturn.setChecked(on)
+        self.btn_rturn.setChecked(on)
+
+    def _on_avh_changed(self, idx):
+        if idx == 0:
+            self.ds.set_value("avhLight", 1)
+            self.ds.set_value("avhLightColor", 4)  # 绿
+        elif idx == 1:
+            self.ds.set_value("avhLight", 1)
+            self.ds.set_value("avhLightColor", 1)  # 白
+        else:
+            self.ds.set_value("avhLight", 0)
+
+    def _set_all_polling(self, turn_on):
+        for cb in self._polling_cbs:
+            cb.setChecked(turn_on)
+
+    def _apply_tl_now(self):
+        lc = self._tl_color_vals[self.cb_tl_left.currentIndex()]
+        sc = self._tl_color_vals[self.cb_tl_str.currentIndex()]
+        rc = self._tl_color_vals[self.cb_tl_right.currentIndex()]
+        sec = self.sp_tl_sec.value()
+
+        self.ds.set_value("leftSignalLight", 1 if lc > 0 else 0)
+        self.ds.set_value("leftSignalLightColor", lc)
+        self.ds.set_value("leftLightCountDown", max(1, sec - 6) if lc > 0 else 0)
+
+        self.ds.set_value("straightSignalLight", 1 if sc > 0 else 0)
+        self.ds.set_value("straightSignalLightColor", sc)
+        self.ds.set_value("straightLightCountDown", sec if sc > 0 else 0)
+
+        self.ds.set_value("rightSignalLight", 1 if rc > 0 else 0)
+        self.ds.set_value("rightSignalLightColor", rc)
+        self.ds.set_value("rightLightCountDown", sec if rc > 0 else 0)
+
+    def _on_tl_tick(self):
+        cur = self.sp_tl_sec.value()
+        if cur > 1:
+            self.sp_tl_sec.setValue(cur - 1)
+        else:
+            # 绿(idx 3) -> 黄(idx 2, 3s) -> 红(idx 1, 25s) -> 绿(idx 3, 26s)
+            idx = self.cb_tl_str.currentIndex()
+            if idx == 3:
+                self.cb_tl_str.setCurrentIndex(2)
+                self.sp_tl_sec.setValue(3)
+            elif idx == 2:
+                self.cb_tl_str.setCurrentIndex(1)
+                self.sp_tl_sec.setValue(25)
+            else:
+                self.cb_tl_str.setCurrentIndex(3)
+                self.sp_tl_sec.setValue(26)
+
+    def _trigger_preset_popup(self):
+        _, pid = self._popup_presets[self.cb_popup.currentIndex()]
+        self.ds.set_value("commonWarningInfoId", 0)
+        QTimer.singleShot(40, lambda: self.ds.set_value("commonWarningInfoId", pid))
+
+    def _trigger_hex_popup(self):
+        txt = self.ed_hex_pop.text().strip()
+        try:
+            pid = int(txt, 16) if txt.lower().startswith("0x") else int(txt)
+            self.ds.set_value("commonWarningInfoId", 0)
+            QTimer.singleShot(40, lambda: self.ds.set_value("commonWarningInfoId", pid))
+        except ValueError:
+            pass
+
+    def _clear_fullscreen_overlays(self):
+        self.chk_chg.setChecked(False)
+        self.chk_dischg.setChecked(False)
+        self.chk_trip.setChecked(False)
+        self.ds.set_value("commonWarningInfoId", 0)
+        self.ds.set_value("trackModeNeedDisplay", 0)
+        self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+
+    # ---------- 一键预设场景 ----------
+    def preset_night_elevated(self):
+        self._clear_fullscreen_overlays()
+        self.cb_power.setCurrentIndex(0)
+        self.cb_day_night.setCurrentIndex(0)  # 黑夜
+        self.cb_drive_mode.setCurrentIndex(0)  # 标准
+        self._set_gear(4)
+        self.sl_speed.setValue(68)
+        self.sl_power.setValue(22)
+        self.sl_eng_rpm.setValue(0)
+
+    def preset_day_city(self):
+        self._clear_fullscreen_overlays()
+        self.cb_power.setCurrentIndex(0)
+        self.cb_day_night.setCurrentIndex(1)  # 白天
+        self.cb_drive_mode.setCurrentIndex(1)  # ECO
+        self._set_gear(4)
+        self.sl_speed.setValue(54)
+        self.sl_power.setValue(15)
+        self.sl_eng_rpm.setValue(0)
+
+    def preset_sport_hev(self):
+        self._clear_fullscreen_overlays()
+        self.cb_power.setCurrentIndex(0)
+        self.cb_day_night.setCurrentIndex(0)
+        self.cb_drive_mode.setCurrentIndex(2)  # SPORT 运动
+        self._set_gear(4)
+        self.sl_speed.setValue(108)
+        self.sl_power.setValue(78)
+        self.sl_eng_rpm.setValue(2850)  # 自动点亮 HEV 灯
+        self.cb_left_card.setCurrentIndex(8)  # 左卡切到转速表
+
+    def preset_charging(self):
+        self._clear_fullscreen_overlays()
+        self._set_gear(1)
+        self.sl_speed.setValue(0)
+        self.chk_chg.setChecked(True)
+
+    def preset_maintenance_popup(self):
+        self._clear_fullscreen_overlays()
+        self.cb_popup.setCurrentIndex(1)
+        self._trigger_preset_popup()
+
+    def preset_power_off_trip(self):
+        self._clear_fullscreen_overlays()
+        self._set_gear(1)
+        self.sl_speed.setValue(0)
+        self.chk_trip.setChecked(True)
+
+    # ---------- 动态巡航演示 ----------
+    def _toggle_auto_drive(self, on):
+        if on:
+            self.btn_auto_drive.setText("⏸️ 暂停实车动态行驶演示")
+            self._drive_timer.start()
+            if not self.btn_tl_run.isChecked():
+                self.btn_tl_run.setChecked(True)
+        else:
+            self.btn_auto_drive.setText("▶️ 启动实车动态行驶演示 (车速/功率/转速/红绿灯自动联动)")
+            self._drive_timer.stop()
+
+    def _on_drive_sim_tick(self):
+        self._sim_tick += 1
+        t = self._sim_tick * 0.2
+        spd = int(round(65.0 + 30.0 * math.sin(t * 0.22)))
+        kw = int(round(18.0 + 48.0 * math.cos(t * 0.22)))
+        mrpm = int(spd * 68)
+
+        self.sl_speed.setValue(max(0, spd))
+        self.sl_power.setValue(max(-60, min(160, kw)))
+        self.sl_motor_rpm.setValue(mrpm)
