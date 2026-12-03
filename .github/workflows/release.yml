@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.0)'
+        description: 'Release version tag (e.g. v1.1)'
         required: false
-        default: 'v1.0'
+        default: 'v1.1'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.0" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.1" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -49,80 +49,51 @@ jobs:
           name: pkg-windows-x64
           path: release_packages/*.zip
 
-  build-macos-arm64:
-    name: Build macOS Apple Silicon (M1/M2/M3/M4 arm64)
+  build-macos-all:
+    name: Build macOS (Apple Silicon arm64 & Intel x86_64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.12 (arm64)
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: 'arm64'
+      - name: Setup uv (Fast Multi-Arch Python Manager)
+        uses: astral-sh/setup-uv@v5
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install "PySide6>=6.7,<6.9" pyinstaller
-
-      - name: Build macOS arm64 Package
+      - name: Build Both macOS Apple Silicon (arm64) & Intel (x86_64) Packages
         run: |
           VER="${{ github.event.inputs.version }}"
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.0" ;;
+              *) VER="v1.1" ;;
             esac
           fi
-          python build_app.py --arch arm64 --version "$VER"
-          file dist/BYD-RCC-Simulator.app/Contents/MacOS/BYD-RCC-Simulator
-          ls -lh release_packages/
 
-      - name: Upload macOS arm64 Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: pkg-macos-arm64
-          path: release_packages/*.zip
+          echo "=== [1/2] Building macOS Apple Silicon (arm64) ==="
+          uv venv --python cpython-3.12-macos-aarch64-none .venv_arm64
+          uv pip install --python .venv_arm64/bin/python "PySide6>=6.7,<6.9" pyinstaller
+          .venv_arm64/bin/python build_app.py --arch arm64 --version "$VER"
+          lipo -archs dist/BYD-RCC-Simulator.app/Contents/MacOS/BYD-RCC-Simulator | grep -q "arm64"
 
-  build-macos-intel:
-    name: Build macOS Intel (x86_64)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Ensure Rosetta 2 & Setup uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Create x86_64 Python Env & Build Intel macOS App
-        run: |
+          echo "=== [2/2] Building macOS Intel (x86_64) ==="
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             sudo softwareupdate --install-rosetta --agree-to-license
           fi
           uv venv --python cpython-3.12-macos-x86_64-none .venv_x64
           uv pip install --python .venv_x64/bin/python "PySide6>=6.7,<6.9" pyinstaller
-
-          VER="${{ github.event.inputs.version }}"
-          if [ -z "$VER" ]; then
-            case "${{ github.ref_name }}" in
-              v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.0" ;;
-            esac
-          fi
           arch -x86_64 .venv_x64/bin/python build_app.py --arch x86_64 --version "$VER"
-          file dist/BYD-RCC-Simulator.app/Contents/MacOS/BYD-RCC-Simulator
           lipo -archs dist/BYD-RCC-Simulator.app/Contents/MacOS/BYD-RCC-Simulator | grep -q "x86_64"
+
           ls -lh release_packages/
 
-      - name: Upload macOS Intel Artifact
+      - name: Upload Both macOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pkg-macos-intel-x64
+          name: pkg-macos-all
           path: release_packages/*.zip
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows-x64, build-macos-arm64, build-macos-intel]
+    needs: [build-windows-x64, build-macos-all]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     steps:
@@ -146,19 +117,23 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            ## 🎉 BYD DiLink 5.0 / 5.1 仪表 RCC 1:1 实时仿真模拟器 V1.0 正式发布！
+            ## 🎉 BYD DiLink 5.0 / 5.1 仪表 RCC 1:1 实时仿真模拟器 ${{ github.event.inputs.version || github.ref_name }} 正式发布！
 
-            无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**，修改 QML 保存 **~50ms 极速无感热重载**！
+            无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
+
+            ### 🆕 本次版本亮点更新
+            - **🛣️ 新增 SR 多车道与周围动态车流仿真引擎**（同时兼容 `5.1 仿智驾场景` 与 `原厂高阶 SR 场景`）：
+              - 默认展开完整三车道虚实线与外侧路沿，实时渲染前方领航跟车轿车、左道加速超车 SUV、右道大型货车等动态穿梭车流。
+              - 内置 **6 大实车路况一键切换**：`高速三车道(默认)` / `旁车压线加塞` / `前车急刹AEB` / `城市公交摩托混行` / `施工锥桶导流阵` / `纯自车模式`。
+              - 支持拖动 **弯道曲率滑块**、切换车道线颜色、触发左右后盲区预警来车，以及按 `#1~#8` 车位自由摆放任意车型与坐标。
 
             ### 📥 三端免安装客户端下载指引
-            - **Windows 10 / 11 (64位)**：下载 `BYD-RCC-Dashboard-Simulator-v1.0-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。
-            - **macOS 苹果 M 系列芯片 (M1 / M2 / M3 / M4)**：下载 `BYD-RCC-Dashboard-Simulator-v1.0-macOS-AppleSilicon-arm64.zip`（如首次提示无法验证开发者，双击包内附带的放行脚本即可一键打开）。
-            - **macOS 苹果英特尔芯片 (Intel x86_64)**：下载 `BYD-RCC-Dashboard-Simulator-v1.0-macOS-Intel-x64.zip`。
+            - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。
+            - **macOS 苹果 M 系列芯片 (M1 / M2 / M3 / M4)**：下载 `*-macOS-AppleSilicon-arm64.zip`（如首次提示无法验证开发者，双击包内附带的放行脚本即可一键打开）。
+            - **macOS 苹果英特尔芯片 (Intel x86_64)**：下载 `*-macOS-Intel-x64.zip`。
 
-            ### ✨ V1.0 核心特性
-            1. **📂 自定义选择 RCC 所在目录**：支持直接选择 `.rcc` 固件文件夹进行**纯内存安全直读预览（仅预览画面，不解包、不落地任何文件）**，同时支持开发者加载自有 QML 工程热重载；自动探测王朝/异形/海洋/腾势/方程豹全系皮肤入口。
+            ### ✨ 核心特性总览
+            1. **📂 自定义选择 RCC 所在目录**：支持直接选择 `.rcc` 固件文件夹进行**纯内存安全直读预览（仅预览画面，不解包、不落地任何文件）**，同时支持开发者加载自有 QML 工程热重载。
             2. **🌐 自定义选择 Web 控制 HTML 页面**：内置 `HTTP :8699` + `WebSocket :8698` 双网关，支持任意第三方或自制仪表控制网页实时双向联动。
-            3. **💾 WS 配置本地自动持久化**：网页调好的所有壁纸、开关、挖孔坐标、车型 ID 自动保存在本机，热重载与重启后 100% 自动按序回放恢复，支持一键清空。
-            4. **🎛️ 1:1 实车全信号总控台**：内置 786+ 底层信号与 953+ 中文词典，支持全车常驻灯 + 43 路轮巡故障灯真实 6 槽位调度、左 9 卡 / 右 4 卡直达、智驾 3D 场景与红绿灯倒计时、像素标尺坐标拾取与 1920×720 原图截图。
-
-            📖 详细图文级操作说明请查阅压缩包内附带的 **`使用说明.md`** 或仓库主页文档。
+            3. **💾 WS 配置本地自动持久化**：网页调好的所有壁纸、开关、挖孔坐标、车型 ID 自动保存在本机，热重载与重启后 100% 自动恢复。
+            4. **🎛️ 1:1 实车全信号总控台**：内置 786+ 底层信号与 953+ 中文词典，支持全车常驻灯 + 43 路轮巡故障灯真实 6 槽位调度、左 9 卡 / 右 4 卡直达、像素标尺坐标拾取与 1920×720 原图截图。

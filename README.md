@@ -1,6 +1,6 @@
 # 🚘 BYD DiLink 5.0 / 5.1 Dashboard RCC Simulator (比亚迪仪表 1:1 实时仿真模拟器)
 
-[![Release](https://img.shields.io/badge/Release-v1.0-2563eb?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/tag/v1.0)
+[![Release](https://img.shields.io/badge/Release-v1.1-2563eb?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Apple%20Silicon%20%7C%20macOS%20Intel-10b981?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases)
 [![Qt](https://img.shields.io/badge/Engine-Qt6%20%2F%20QML%20%2F%20Quick3D-41cd52?style=for-the-badge)](#)
 
@@ -9,15 +9,15 @@
 
 ---
 
-## 📥 V1.0 免安装客户端下载（开箱即用，无需配置环境）
+## 📥 最新免安装客户端下载（开箱即用，无需配置环境）
 
-直接前往 **[GitHub Releases v1.0 页面](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/tag/v1.0)** 下载对应系统的压缩包，解压即用：
+直接前往 **[GitHub Releases 最新版本页面](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/latest)** 下载对应系统的压缩包，解压即用：
 
 | 操作系统 | 适用硬件架构 | 下载文件名 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | 64位 (`x64`) | `BYD-RCC-Dashboard-Simulator-v1.0-Windows-x64.zip` | 解压后双击 `BYD-RCC-Simulator.exe` 即可运行 |
-| **macOS (M系列芯片)** | Apple Silicon (`M1 / M2 / M3 / M4`) | `BYD-RCC-Dashboard-Simulator-v1.0-macOS-AppleSilicon-arm64.zip` | 含 `.app` 主程序与首次打开一键放行脚本 |
-| **macOS (英特尔芯片)** | Intel (`x86_64`) | `BYD-RCC-Dashboard-Simulator-v1.0-macOS-Intel-x64.zip` | 适用于 Intel 处理器款 MacBook / iMac / Mac mini |
+| **Windows 10 / 11** | 64位 (`x64`) | `BYD-RCC-Dashboard-Simulator-v1.1-Windows-x64.zip` | 解压后双击 `BYD-RCC-Simulator.exe` 即可运行 |
+| **macOS (M系列芯片)** | Apple Silicon (`M1 / M2 / M3 / M4`) | `BYD-RCC-Dashboard-Simulator-v1.1-macOS-AppleSilicon-arm64.zip` | 含 `.app` 主程序与首次打开一键放行脚本 |
+| **macOS (英特尔芯片)** | Intel (`x86_64`) | `BYD-RCC-Dashboard-Simulator-v1.1-macOS-Intel-x64.zip` | 适用于 Intel 处理器款 MacBook / iMac / Mac mini |
 
 📖 **详细操作指南请阅读：[《使用说明.md》](./使用说明.md)**
 
@@ -36,6 +36,9 @@
   - 在网页控制台调好的所有壁纸、开关、坐标、车型 ID 均自动保存在本地配置中，**每次 QML 热重载、切换皮肤或重启软件都会 100% 自动按序回放恢复**，支持一键清空重置。
 - ⚡ **双层极速预览与热重载引擎**
   - `.rcc` 固件包纯内存零落地秒级挂载；源码开发模式下静态大图与 3D 模型缓存复用，修改 `.qml` / `.js` 按下 `Ctrl+S` / `Cmd+S` 瞬间刷新画面。
+- 🛣️ **SR 多车道与周围动态车流仿真（双管线同步驱动）**
+  - 默认展开完整三车道虚实线与路沿，实时渲染正前方跟车高亮轿车、左道超车 SUV、右道大型货车等动态穿梭车流。
+  - 内置 **6 大实车路况一键预设**（高速三车道、旁车压线加塞、前车急刹 AEB、城市公交摩托混行、施工锥桶导流阵、纯自车模式），支持弯道曲率调节、盲区来车预警与 `#1~#8` 车位单车自由摆放，同时兼容 `5.1 仿智驾场景` 与 `原厂高阶 SR 场景`。
 - 🎛️ **1:1 实车全信号仿真总控台**
   - 完整内置比亚迪 DiLink 5.0 / 5.1 底层 `786+` 个 `DataSource` 信号属性与 `953+` 条 `TranslateStr` 中文词典。
   - 全量控制：方位、时间、温度、10 种驾驶模式、P/R/N/D 挡位、DM-i/EV 电油续航、总里程 ODO、全套常驻指示灯 + **真实 6 槽位 43 路轮巡故障灯调度器**、左 9 张行车卡片、右 4 张多媒体/导航/超速/加速卡片、3D 智驾场景与三向红绿灯倒计时、保养弹窗、充电与行程总结。
@@ -76,6 +79,7 @@ python3 build_app.py --version v1.0
 ```text
 byd-rcc-5.0-dashboard-simulator/
 ├── preview_cluster.py             # 主窗口、1920x720 视口、HTTP:8699/WS:8698 网关与热重载调度
+├── sr_simulator.py                # SR 多车道网格与周围动态车流双管线仿真引擎
 ├── control_panel.py               # 右侧 5 大分类 1:1 实车信号仿真总控台 UI
 ├── mock_datasource.py             # 比亚迪 DataSource 全信号仿真与动态扫描引擎
 ├── rcc_utils.py                   # RCC 目录智能识别与官方 Qt QResource 纯内存安全挂载模块

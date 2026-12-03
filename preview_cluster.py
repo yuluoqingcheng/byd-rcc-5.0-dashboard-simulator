@@ -44,7 +44,8 @@ from PySide6.QtQuick import QQuickView
 from PySide6.QtQuick3D import QQuick3DGeometry
 from PySide6.QtCore import (
     Qt, QUrl, QResource, QObject, Property, Signal, Slot,
-    QPointF, QTimer, QFileSystemWatcher, QStandardPaths, qInstallMessageHandler
+    QPointF, QTimer, QFileSystemWatcher, QStandardPaths,
+    QAbstractListModel, QModelIndex, qInstallMessageHandler
 )
 from PySide6.QtQml import qmlRegisterSingletonInstance, qmlRegisterType
 from PySide6.QtGui import QKeySequence, QShortcut, QColor
@@ -60,8 +61,16 @@ from rcc_utils import (
 )
 from mock_datasource import build_mock_datasource_class
 from control_panel import ControlPanel
+from sr_simulator import (
+    CustomLineGeometry,
+    SrTargetRenderModel,
+    SrNewLineModel,
+    SrAdasDataSource,
+    SrTrafficSimulator,
+    build_sr_target_item_list,
+)
 
-APP_VERSION = "v1.0"
+APP_VERSION = "v1.1"
 
 
 def get_app_data_dir() -> str:
@@ -163,42 +172,6 @@ class AppWorkspaceSettings:
 # =============================================================================
 # 1. QtQuick3D 几何体与真实 6 槽位轮巡告警灯调度器 (WarningLightScheduler)
 # =============================================================================
-
-class CustomLineGeometry(QQuick3DGeometry):
-    changed = Signal()
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._lineId = 0
-        self._leaderLaneWidth = 3.5
-        self._lineType = 0
-        self._lineWidth = 0.15
-        self._laneRadius = 0.0
-
-    @Property(int, notify=changed)
-    def lineId(self): return self._lineId
-    @lineId.setter
-    def lineId(self, v): self._lineId = v; self.changed.emit()
-
-    @Property(float, notify=changed)
-    def leaderLaneWidth(self): return self._leaderLaneWidth
-    @leaderLaneWidth.setter
-    def leaderLaneWidth(self, v): self._leaderLaneWidth = v; self.changed.emit()
-
-    @Property(int, notify=changed)
-    def lineType(self): return self._lineType
-    @lineType.setter
-    def lineType(self, v): self._lineType = v; self.changed.emit()
-
-    @Property(float, notify=changed)
-    def lineWidth(self): return self._lineWidth
-    @lineWidth.setter
-    def lineWidth(self, v): self._lineWidth = v; self.changed.emit()
-
-    @Property(float, notify=changed)
-    def laneRadius(self): return self._laneRadius
-    @laneRadius.setter
-    def laneRadius(self, v): self._laneRadius = v; self.changed.emit()
-
 
 class ZebraGeometry(QQuick3DGeometry):
     changed = Signal()
@@ -675,14 +648,16 @@ class MockSaveSettings(QObject):
             self.rootFirstLevelMenuIndex = int(val)
 
 
-class MockEmptyModel(QObject):
+class MockEmptyModel(QAbstractListModel):
     changed = Signal()
     @Property(int, notify=changed)
     def count(self): return 0
     @Slot(int, result="QVariant")
     def get(self, idx): return {}
-    @Slot(result=int)
-    def rowCount(self): return 0
+    def rowCount(self, parent=QModelIndex()):
+        return 0
+    def data(self, index, role=Qt.DisplayRole):
+        return None
 
 
 class MockAdasDataSource(QObject):
@@ -1339,7 +1314,11 @@ class ClusterPreviewWindow(QMainWindow):
         self.carbody_res = MockCarBodyResource()
         self.image_validator = MockImageValidator()
         self.empty_model = MockEmptyModel()
-        self.adas_ds = MockAdasDataSource()
+        self.adas_ds = SrAdasDataSource(self)
+        self.sr_render_model = SrTargetRenderModel(self)
+        self.sr_line_model = SrNewLineModel(self)
+        self.sr_target_item_list = build_sr_target_item_list()
+        self.sr_sim = SrTrafficSimulator(self.ds, self.sr_render_model, self.sr_line_model, self)
         self.ui_bridge = SimUiBridge(self)
         self.ui_bridge.pickRccRequested.connect(self._choose_rcc_directory)
         self.ui_bridge.pickHtmlRequested.connect(lambda: self._choose_html_file(auto_open=False))
@@ -1712,6 +1691,13 @@ class ClusterPreviewWindow(QMainWindow):
         self.btn_ws_store.clicked.connect(self._clear_ws_store)
         tb.addWidget(self.btn_ws_store)
 
+        self.btn_sr_quick = QPushButton("🛣️ SR车流:开")
+        self.btn_sr_quick.setCheckable(True)
+        self.btn_sr_quick.setChecked(True)
+        self.btn_sr_quick.setToolTip("一键开关三车道 SR 周围车辆模拟（更多 6 大路况预设与单车摆放见右侧【🛣️SR车流/智驾】页）")
+        self.btn_sr_quick.toggled.connect(self._on_toolbar_sr_toggled)
+        tb.addWidget(self.btn_sr_quick)
+
         self.btn_grid = QPushButton("📐 标尺")
         self.btn_grid.setCheckable(True)
         self.btn_grid.toggled.connect(self._toggle_grid)
@@ -1759,12 +1745,14 @@ class ClusterPreviewWindow(QMainWindow):
         root_ctx.setContextProperty("TranslateStr", self.translate_str)
         root_ctx.setContextProperty("CarBodyResource", self.carbody_res)
         root_ctx.setContextProperty("imageValidator", self.image_validator)
-        root_ctx.setContextProperty("TargetItemList", self.empty_model)
+        root_ctx.setContextProperty("TargetItemList", self.sr_target_item_list)
         root_ctx.setContextProperty("ADASDataSource", self.adas_ds)
+        root_ctx.setContextProperty("TargetRenderModel", self.sr_render_model)
+        root_ctx.setContextProperty("NewLineModel", self.sr_line_model)
         root_ctx.setContextProperty("SimBridge", self.ui_bridge)
         for model_name in [
-            "TargetRenderModel", "TLAModel", "TSRModel",
-            "NewLineModel", "ParkingModel", "LaneChangeWarningModel",
+            "TLAModel", "TSRModel",
+            "ParkingModel", "LaneChangeWarningModel",
         ]:
             root_ctx.setContextProperty(model_name, self.empty_model)
 
@@ -1788,7 +1776,7 @@ class ClusterPreviewWindow(QMainWindow):
 
         dock = QDockWidget("🎛️ 1:1 全车信号与菜单总控台", self)
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-        self.ctrl_panel = ControlPanel(self.ds, self.save_settings, self)
+        self.ctrl_panel = ControlPanel(self.ds, self.save_settings, self, sr_sim=self.sr_sim)
         self.ctrl_panel.reloadRequested.connect(self.reload_qml)
         self.ctrl_panel.componentChanged.connect(self.load_component)
         self.ctrl_panel.leftCardChanged.connect(self.set_left_card_index)
@@ -1845,6 +1833,21 @@ class ClusterPreviewWindow(QMainWindow):
     def _toggle_auto_reload(self, checked):
         self.auto_reload_enabled = checked
         self.btn_auto_reload.setText("🟢 自动热重载:开" if checked else "⚪ 自动热重载:关")
+
+    def _on_toolbar_sr_toggled(self, checked: bool):
+        self.btn_sr_quick.setText("🛣️ SR车流:开" if checked else "🛣️ SR车流:关")
+        if checked:
+            self.sr_sim.apply_preset("highway")
+            self.sr_sim.set_dynamic_flow(True)
+        else:
+            self.sr_sim.set_dynamic_flow(False)
+            self.sr_sim.apply_preset("clear")
+        if hasattr(self, "ctrl_panel"):
+            self.ctrl_panel.btn_sr_flow.blockSignals(True)
+            self.ctrl_panel.btn_sr_flow.setChecked(checked)
+            self.ctrl_panel.btn_sr_flow.setText("🎬 SR 动态车流穿梭动画: 运行中" if checked else "⏸️ SR 动态车流穿梭动画: 已定格")
+            self.ctrl_panel.btn_sr_flow.blockSignals(False)
+            self.ctrl_panel._sync_sr_slot_ui()
 
     def _update_ws_badge(self, count):
         self.lb_ws.setText(f"WS:8698(连{count}) | HTTP:8699 🟢")

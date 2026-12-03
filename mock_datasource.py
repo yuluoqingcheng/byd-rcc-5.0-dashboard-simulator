@@ -221,12 +221,14 @@ DATA_DEFAULTS = {
     "adasScene": 0,                     # 0: 宋Pro 5.1 仿智驾 3D 管线(支持壁纸/运镜/小蓝灯/雷达/变道框!), 1: 原厂SR管线
     "leftLine1Color": 4,
     "rightLine1Color": 4,
-    "leftLine1Type": 1,
-    "rightLine1Type": 1,
-    "leftLine2Type": 2,
-    "rightLine2Type": 2,
-    "leftLine1Distance": 1.8,
-    "rightLine1Distance": 1.8,
+    "leftLine1Type": 2,                 # 内侧虚线（搭配外侧实线自动展开完整三车道！）
+    "rightLine1Type": 2,
+    "leftLine2Type": 1,
+    "rightLine2Type": 1,
+    "leftLine1Distance": 1.8,           # 左内车道线 (+1.8m -> x=-18)
+    "rightLine1Distance": -1.8,         # 右内车道线 (-1.8m -> x=+18)
+    "leftLine2Distance": 5.4,           # 左外车道线 (+5.4m -> x=-54)
+    "rightLine2Distance": -5.4,         # 右外车道线 (-5.4m -> x=+54)
     "laneRadius": 0.0,
     "laneChangeAnimationDirection": 0,
     "leftFrontDoor": 0,
@@ -424,6 +426,9 @@ DATA_DEFAULTS = {
 }
 
 for _i in range(1, 22):
+    DATA_DEFAULTS.setdefault(f"target{_i}State", 0)
+    DATA_DEFAULTS.setdefault(f"target{_i}PosX", 0.0)
+    DATA_DEFAULTS.setdefault(f"target{_i}PosY", 0.0)
     DATA_DEFAULTS.setdefault(f"target{_i}Warning", 0)
     DATA_DEFAULTS.setdefault(f"target{_i}Direction", 0.0)
 

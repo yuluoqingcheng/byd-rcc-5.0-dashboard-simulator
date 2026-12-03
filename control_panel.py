@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QLineEdit, QSpinBox, QDoubleSpinBox, QFrame
 )
 from PySide6.QtCore import Qt, Signal, QTimer
+from sr_simulator import TARGET_TYPES_51
 
 
 DARK_STYLE = """
@@ -106,10 +107,11 @@ class ControlPanel(QWidget):
     clusterPropChanged = Signal(str, object)
     wsBroadcastRequested = Signal(str)
 
-    def __init__(self, ds, save_settings, parent=None):
+    def __init__(self, ds, save_settings, parent=None, sr_sim=None):
         super().__init__(parent)
         self.ds = ds
         self.save_settings = save_settings
+        self.sr_sim = sr_sim
         self.setStyleSheet(DARK_STYLE)
 
         self._sim_tick = 0
@@ -159,9 +161,10 @@ class ControlPanel(QWidget):
         tabs.addTab(self._wrap_scroll(self._build_core_tab()), "核心表盘")
         tabs.addTab(self._wrap_scroll(self._build_lights_tab()), "全套指示灯")
         tabs.addTab(self._wrap_scroll(self._build_menus_tab()), "左右菜单")
-        tabs.addTab(self._wrap_scroll(self._build_adas_tl_tab()), "智驾/红绿灯")
+        tabs.addTab(self._wrap_scroll(self._build_adas_tl_tab()), "🛣️SR车流/智驾")
         tabs.addTab(self._wrap_scroll(self._build_popup_trip_tab()), "弹窗/充电")
         root.addWidget(tabs, 1)
+        self._sync_sr_slot_ui()
 
     def _wrap_scroll(self, widget):
         sc = QScrollArea()
@@ -612,6 +615,91 @@ class ControlPanel(QWidget):
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
+        # 0. SR 多车道与周围车流模拟工作台 (同时驱动 5.1 仿智驾与原厂高阶 SR 管线!)
+        g_sr = QGroupBox("🛣️ SR 车道与周围车流模拟 (轿车/SUV/货车/大巴/摩托/锥桶)")
+        srl = QGridLayout(g_sr)
+        srl.setSpacing(5)
+
+        sr_presets = [
+            ("🛣️ 高速三车道(默认)", "highway"),
+            ("🔀 旁车压线加塞", "cut_in"),
+            ("🚨 前车急刹AEB", "aeb"),
+            ("🏙️ 城市公交摩托混行", "urban"),
+            ("🚧 施工锥桶导流阵", "cones"),
+            ("🧹 清空周围车辆", "clear"),
+        ]
+        for idx, (lbl, p_key) in enumerate(sr_presets):
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, k=p_key: self._apply_sr_preset(k))
+            srl.addWidget(b, idx // 3, idx % 3)
+
+        self.btn_sr_flow = QPushButton("🎬 SR 动态车流穿梭动画: 运行中")
+        self.btn_sr_flow.setCheckable(True)
+        self.btn_sr_flow.setChecked(True)
+        self.btn_sr_flow.toggled.connect(self._on_sr_flow_toggled)
+        srl.addWidget(self.btn_sr_flow, 2, 0, 1, 3)
+
+        # 车道曲率与车道线颜色、盲区来车
+        self._add_slider(
+            srl, 3, "弯道曲率(左/右弯)", -25, 25, 0,
+            lambda v: self.sr_sim.set_curvature(v / 1000.0) if self.sr_sim else self.ds.set_value("laneRadius", v / 1000.0),
+        )
+
+        cb_lane_clr = QComboBox()
+        cb_lane_clr.addItems(["🔵 领航蓝车道线(4)", "🟢 智驾绿车道线(2)", "⚪ 普通灰白车道线(1)", "🔴 压线告警红线(3)"])
+        lane_clr_vals = [4, 2, 1, 3]
+        cb_lane_clr.currentIndexChanged.connect(
+            lambda i: (
+                self.ds.set_value("leftLine1Color", lane_clr_vals[i]),
+                self.ds.set_value("rightLine1Color", lane_clr_vals[i]),
+            )
+        )
+        srl.addWidget(QLabel("车道线色:"), 4, 0)
+        srl.addWidget(cb_lane_clr, 4, 1, 1, 2)
+
+        chk_bsd_l = QCheckBox("👈 左后盲区黄车+雷达")
+        chk_bsd_l.toggled.connect(lambda c: self.ds.set_value("leftRearRadarStatus", 2 if c else 0))
+        chk_bsd_r = QCheckBox("👉 右后盲区黄车+雷达")
+        chk_bsd_r.toggled.connect(lambda c: self.ds.set_value("rightRearRadarStatus", 2 if c else 0))
+        srl.addWidget(chk_bsd_l, 5, 0, 1, 2)
+        srl.addWidget(chk_bsd_r, 5, 2, 1, 1)
+
+        # 单车自由摆放器
+        sep = QFrame()
+        sep.setFrameShape(QFrame.HLine)
+        sep.setStyleSheet("color: #28303d;")
+        srl.addWidget(sep, 6, 0, 1, 3)
+
+        ed_row = QHBoxLayout()
+        self.cb_sr_slot = QComboBox()
+        for s_i in range(1, 9):
+            self.cb_sr_slot.addItem(f"车位 #{s_i}", s_i)
+        self.cb_sr_slot.currentIndexChanged.connect(self._sync_sr_slot_ui)
+
+        self.cb_sr_type = QComboBox()
+        for t_lbl, t_val in TARGET_TYPES_51:
+            self.cb_sr_type.addItem(t_lbl, t_val)
+        self.cb_sr_type.setCurrentIndex(1)
+        self.cb_sr_type.currentIndexChanged.connect(self._push_single_sr_slot)
+
+        self.cb_sr_warn = QComboBox()
+        self.cb_sr_warn.addItems(["⚪ 普通白(0)", "🔵 领航蓝(1)", "🟡 变道黄(2)", "🔴 急刹红(3)"])
+        self.cb_sr_warn.currentIndexChanged.connect(self._push_single_sr_slot)
+
+        ed_row.addWidget(self.cb_sr_slot)
+        ed_row.addWidget(self.cb_sr_type)
+        ed_row.addWidget(self.cb_sr_warn)
+        srl.addLayout(ed_row, 7, 0, 1, 3)
+
+        self.sl_sr_x, self.lb_sr_x = self._add_slider(
+            srl, 8, "横向车道X(分米,左+右-)", -60, 60, 0, lambda _: self._push_single_sr_slot()
+        )
+        self.sl_sr_y, self.lb_sr_y = self._add_slider(
+            srl, 9, "前后距离Y(米)", -8, 68, 24, lambda _: self._push_single_sr_slot()
+        )
+
+        lay.addWidget(g_sr)
+
         g_adas = QGroupBox("🤖 ACC / ICC / NOA 智驾状态与跟车时距")
         al = QGridLayout(g_adas)
 
@@ -1036,3 +1124,47 @@ class ControlPanel(QWidget):
         self.sl_speed.setValue(max(0, spd))
         self.sl_power.setValue(max(-60, min(160, kw)))
         self.sl_motor_rpm.setValue(mrpm)
+
+    # ---------- SR 车道与周围车流模拟控制 ----------
+    def _apply_sr_preset(self, preset_key: str):
+        if self.sr_sim:
+            self.sr_sim.apply_preset(preset_key)
+            self._sync_sr_slot_ui()
+
+    def _on_sr_flow_toggled(self, checked: bool):
+        self.btn_sr_flow.setText("🎬 SR 动态车流穿梭动画: 运行中" if checked else "⏸️ SR 动态车流穿梭动画: 已定格")
+        if self.sr_sim:
+            self.sr_sim.set_dynamic_flow(checked)
+
+    def _sync_sr_slot_ui(self):
+        if not self.sr_sim or not hasattr(self, "cb_sr_slot"):
+            return
+        slot_idx = self.cb_sr_slot.currentData() or 1
+        info = self.sr_sim.get_slot(int(slot_idx))
+        for w in (self.cb_sr_type, self.cb_sr_warn, self.sl_sr_x, self.sl_sr_y):
+            w.blockSignals(True)
+        for i in range(self.cb_sr_type.count()):
+            if self.cb_sr_type.itemData(i) == info["type51"]:
+                self.cb_sr_type.setCurrentIndex(i)
+                break
+        self.cb_sr_warn.setCurrentIndex(max(0, min(3, int(info["warning"]))))
+        x_dm = int(round(info["pos_x"] * 10))
+        y_m = int(round(info["pos_y"]))
+        self.sl_sr_x.setValue(max(-60, min(60, x_dm)))
+        self.lb_sr_x.setText(f"横向车道X(分米,左+右-): {x_dm}")
+        self.sl_sr_y.setValue(max(-8, min(68, y_m)))
+        self.lb_sr_y.setText(f"前后距离Y(米): {y_m}")
+        for w in (self.cb_sr_type, self.cb_sr_warn, self.sl_sr_x, self.sl_sr_y):
+            w.blockSignals(False)
+
+    def _push_single_sr_slot(self):
+        if not self.sr_sim or not hasattr(self, "cb_sr_slot"):
+            return
+        slot_idx = int(self.cb_sr_slot.currentData() or 1)
+        tp = int(self.cb_sr_type.currentData() or 0)
+        warn = int(self.cb_sr_warn.currentIndex())
+        pos_x = self.sl_sr_x.value() / 10.0
+        pos_y = float(self.sl_sr_y.value())
+        self.lb_sr_x.setText(f"横向车道X(分米,左+右-): {self.sl_sr_x.value()}")
+        self.lb_sr_y.setText(f"前后距离Y(米): {self.sl_sr_y.value()}")
+        self.sr_sim.update_single_slot(slot_idx, tp, pos_x, pos_y, warning=warn)
