@@ -1,6 +1,6 @@
 # 🚘 BYD DiLink 5.0 / 5.1 Dashboard RCC Simulator (比亚迪仪表 1:1 实时仿真模拟器)
 
-[![Release](https://img.shields.io/badge/Release-v1.1-2563eb?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.2-2563eb?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20Apple%20Silicon%20%7C%20macOS%20Intel-10b981?style=for-the-badge)](https://github.com/yuluoqingcheng/byd-rcc-5.0-dashboard-simulator/releases)
 [![Qt](https://img.shields.io/badge/Engine-Qt6%20%2F%20QML%20%2F%20Quick3D-41cd52?style=for-the-badge)](#)
 
@@ -15,9 +15,9 @@
 
 | 操作系统 | 适用硬件架构 | 下载文件名 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** | 64位 (`x64`) | `BYD-RCC-Dashboard-Simulator-v1.1-Windows-x64.zip` | 解压后双击 `BYD-RCC-Simulator.exe` 即可运行 |
-| **macOS (M系列芯片)** | Apple Silicon (`M1 / M2 / M3 / M4`) | `BYD-RCC-Dashboard-Simulator-v1.1-macOS-AppleSilicon-arm64.zip` | 含 `.app` 主程序与首次打开一键放行脚本 |
-| **macOS (英特尔芯片)** | Intel (`x86_64`) | `BYD-RCC-Dashboard-Simulator-v1.1-macOS-Intel-x64.zip` | 适用于 Intel 处理器款 MacBook / iMac / Mac mini |
+| **Windows 10 / 11** | 64位 (`x64`) | `BYD-RCC-Dashboard-Simulator-v1.2-Windows-x64.zip` | 解压后双击 `BYD-RCC-Simulator.exe` 即可运行 |
+| **macOS (M系列芯片)** | Apple Silicon (`M1 / M2 / M3 / M4`) | `BYD-RCC-Dashboard-Simulator-v1.2-macOS-AppleSilicon-arm64.zip` | 含 `.app` 主程序与首次打开一键放行脚本 |
+| **macOS (英特尔芯片)** | Intel (`x86_64`) | `BYD-RCC-Dashboard-Simulator-v1.2-macOS-Intel-x64.zip` | 适用于 Intel 处理器款 MacBook / iMac / Mac mini |
 
 📖 **详细操作指南请阅读：[《使用说明.md》](./使用说明.md)**
 

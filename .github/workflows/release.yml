@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.1)'
+        description: 'Release version tag (e.g. v1.2)'
         required: false
-        default: 'v1.1'
+        default: 'v1.2'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.1" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.2" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.1" ;;
+              *) VER="v1.2" ;;
             esac
           fi
 
@@ -121,11 +121,12 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新
-            - **🛣️ 新增 SR 多车道与周围动态车流仿真引擎**（同时兼容 `5.1 仿智驾场景` 与 `原厂高阶 SR 场景`）：
-              - 默认展开完整三车道虚实线与外侧路沿，实时渲染前方领航跟车轿车、左道加速超车 SUV、右道大型货车等动态穿梭车流。
-              - 内置 **6 大实车路况一键切换**：`高速三车道(默认)` / `旁车压线加塞` / `前车急刹AEB` / `城市公交摩托混行` / `施工锥桶导流阵` / `纯自车模式`。
-              - 支持拖动 **弯道曲率滑块**、切换车道线颜色、触发左右后盲区预警来车，以及按 `#1~#8` 车位自由摆放任意车型与坐标。
+            ### 🆕 本次版本亮点更新 (v1.2)
+            - **🌐 修复 macOS 下 Web 控制台 WebSocket (`:8698`) 双栈环回连接**：`LocalWsBridge` 同时监听 IPv4 (`127.0.0.1`) 与 IPv6 (`::1`)，彻底解决 macOS 下 `ws://localhost:8698` 解析到 `::1` 导致网页控制台指令无法送达仪表的问题。
+            - **⚡ 充电 & VTOL 对外放电实车状态机自动过渡**：勾选充电（兼容经典充电与 358 帧流光快充）或对外放电后，先播放 2.2 秒连接动画，随后自动切入真实电量 SOC%、电池进度扫光、充/放电功率与预计剩余时长展示，并与行程总结自动互斥切换。
+            - **🚗 修复熄火“本次行程”总结及 2D 车身贴图显示**：将 `MockCarBodyResource` 的 `carBodyThisTrip` / `carBodyItac` / `carBodyApaFront` / `carBodyApaRear` / `carState` 等 16 项属性全部注册为正式 Qt `@Property(str)`，直接加载真实 `qrc:/img_dynasty_carbody/` 车模贴图。
+            - **⬅️➡️ 修复左右转向灯与双闪应急灯显示**：补齐原厂必需的绿色有效色信号 `leftTurnLightColor / rightTurnLightColor = 4`。
+            - **🔌 修复 OFF 熄火下电后再切回 ON 上电黑屏**：重新上电时自动恢复 `isOnDisplayFlag` 并刷新主背景与壁纸。
 
             ### 📥 三端免安装客户端下载指引
             - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。

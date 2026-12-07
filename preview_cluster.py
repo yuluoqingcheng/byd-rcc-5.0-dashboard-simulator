@@ -45,7 +45,7 @@ from PySide6.QtQuick3D import QQuick3DGeometry
 from PySide6.QtCore import (
     Qt, QUrl, QResource, QObject, Property, Signal, Slot,
     QPointF, QTimer, QFileSystemWatcher, QStandardPaths,
-    QAbstractListModel, QModelIndex, qInstallMessageHandler
+    QAbstractListModel, QModelIndex, QMetaObject, qInstallMessageHandler
 )
 from PySide6.QtQml import qmlRegisterSingletonInstance, qmlRegisterType
 from PySide6.QtGui import QKeySequence, QShortcut, QColor
@@ -70,7 +70,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v1.1"
+APP_VERSION = "v1.2"
 
 
 def get_app_data_dir() -> str:
@@ -580,16 +580,85 @@ class MockImageValidator(QObject):
 
 
 class MockCarBodyResource(QObject):
+    """提供比亚迪原生 CarBodyResource 2D 车模贴图路径（行程总结/ITAC/APA/车门状态等）"""
     changed = Signal()
-    def __init__(self):
+
+    def __init__(self, slug="sa5h_dm"):
         super().__init__()
-        self._default_img = "qrc:/platform_images/carbody/car_default.png"
+        self._slug = slug
+
+    def set_car_slug(self, slug):
+        if slug and slug != self._slug:
+            self._slug = slug
+            self.changed.emit()
+
     @Property(bool, notify=changed)
-    def isDynasty(self): return True
-    def __getattr__(self, name):
-        if "img" in name.lower() or "carbody" in name.lower():
-            return self._default_img
-        return ""
+    def isDynasty(self):
+        return True
+
+    @Property(str, notify=changed)
+    def carBodyThisTrip(self):
+        return f"qrc:/img_dynasty_carbody/carInfo/this_trip/trip_car_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def carBodyItac(self):
+        return f"qrc:/img_dynasty_carbody/itac/car_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def carBodyApaFront(self):
+        return f"qrc:/img_dynasty_carbody/apa/carFront_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def carBodyApaRear(self):
+        return f"qrc:/img_dynasty_carbody/apa/carRear_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def carBodySelfCar(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/selfcar.png"
+
+    @Property(str, notify=changed)
+    def carBodyRearFogBeamLight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/rearFogBeamLight.png"
+
+    @Property(str, notify=changed)
+    def carBodyDippedbeamLight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/dippedbeamLight.png"
+
+    @Property(str, notify=changed)
+    def carBodyHighbeamLight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/highbeamLight.png"
+
+    @Property(str, notify=changed)
+    def carBodyPositionlight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/positionlight.png"
+
+    @Property(str, notify=changed)
+    def carBodyTaillightLeft(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/taillightLeft.png"
+
+    @Property(str, notify=changed)
+    def carBodyTaillightRight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/taillightRight.png"
+
+    @Property(str, notify=changed)
+    def carBodyBrakeBeamLight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/brakeBeamLight.png"
+
+    @Property(str, notify=changed)
+    def carBodyBackCarBeamLight(self):
+        return f"qrc:/img_dynasty_carbody/adas/selfCar/{self._slug}/backCarBeamLight.png"
+
+    @Property(str, notify=changed)
+    def warningInfoStr_off_0xC3_img(self):
+        return f"qrc:/img_dynasty_carbody/popup/popupOff/0xC3_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def warningInfoStr_off_0xC4_img(self):
+        return f"qrc:/img_dynasty_carbody/popup/popupOff/0xC4_{self._slug}.png"
+
+    @Property(str, notify=changed)
+    def warningInfoStr_off_0x13F_img(self):
+        return f"qrc:/img_dynasty_carbody/carInfo/carState/{self._slug}"
 
 
 class MockSaveSettings(QObject):
@@ -831,11 +900,19 @@ class LocalWsBridge(QObject):
         self.port = port
         self.clients = []
         self.server = QWebSocketServer("BYDClusterSimBridge", QWebSocketServer.NonSecureMode, self)
-        self.server.newConnection.connect(self._on_new_connection)
-        self.started = self.server.listen(QHostAddress.LocalHost, port)
+        self.server.newConnection.connect(lambda: self._on_new_connection(self.server))
+        v4_ok = self.server.listen(QHostAddress.LocalHost, port)
 
-    def _on_new_connection(self):
-        sock = self.server.nextPendingConnection()
+        # 同时监听 IPv6 环回 ::1，解决 macOS 下 QML 访问 ws://localhost:8698 优先解析为 ::1 导致连不上的问题
+        self.server_v6 = QWebSocketServer("BYDClusterSimBridgeV6", QWebSocketServer.NonSecureMode, self)
+        self.server_v6.newConnection.connect(lambda: self._on_new_connection(self.server_v6))
+        v6_ok = self.server_v6.listen(QHostAddress.LocalHostIPv6, port)
+
+        self.started = bool(v4_ok or v6_ok)
+
+    def _on_new_connection(self, srv=None):
+        target_srv = srv if srv is not None else self.server
+        sock = target_srv.nextPendingConnection()
         if not sock:
             return
         self.clients.append(sock)
@@ -2098,6 +2175,11 @@ Rectangle {
         root_obj = self._get_cluster_root()
         if root_obj and hasattr(root_obj, "setProperty"):
             root_obj.setProperty(prop_name, val)
+            if prop_name == "isOnDisplayFlag" and bool(val):
+                try:
+                    QMetaObject.invokeMethod(root_obj, "changeDriveImageNoAnim")
+                except Exception:
+                    pass
 
     @Slot(int)
     def set_left_card_index(self, page_num):

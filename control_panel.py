@@ -187,9 +187,7 @@ class ControlPanel(QWidget):
 
         self.cb_power = QComboBox()
         self.cb_power.addItems(["ON 点火上电", "OFF 熄火下电"])
-        self.cb_power.currentIndexChanged.connect(
-            lambda i: self.ds.set_value("powerGear", 2 if i == 0 else 0)
-        )
+        self.cb_power.currentIndexChanged.connect(self._on_power_changed)
         gl.addWidget(QLabel("电源:"), 0, 0)
         gl.addWidget(self.cb_power, 0, 1)
 
@@ -877,7 +875,7 @@ class ControlPanel(QWidget):
         fl = QGridLayout(g_full)
 
         self.chk_chg = QCheckBox("⚡ 开启充电全屏界面")
-        self.chk_chg.toggled.connect(lambda c: self.ds.set_value("chargeNeedDisplay", 1 if c else 0))
+        self.chk_chg.toggled.connect(self._on_charge_toggled)
         cb_chg_style = QComboBox()
         cb_chg_style.addItems(["经典充电动画 (0)", "全新流光快充 (1)"])
         cb_chg_style.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("chargemod", i))
@@ -885,11 +883,22 @@ class ControlPanel(QWidget):
         fl.addWidget(cb_chg_style, 0, 2, 1, 2)
 
         self.chk_dischg = QCheckBox("🔌 开启 VTOL 对外放电界面")
-        self.chk_dischg.toggled.connect(lambda c: self.ds.set_value("dischargeNeedDisplay", 1 if c else 0))
+        self.chk_dischg.toggled.connect(self._on_discharge_toggled)
         self.chk_trip = QCheckBox("🏁 开启熄火“本次行程”总结")
         self.chk_trip.toggled.connect(lambda c: self.ds.set_value("journeyInterfaceDisplay", 1 if c else 0))
         fl.addWidget(self.chk_dischg, 1, 0, 1, 2)
         fl.addWidget(self.chk_trip, 1, 2, 1, 2)
+
+        # 充电/放电连接动画 -> 进度展示自动过渡定时器（约 2.2 秒，还原实车状态机）
+        self._charge_stage_timer = QTimer(self)
+        self._charge_stage_timer.setSingleShot(True)
+        self._charge_stage_timer.setInterval(2200)
+        self._charge_stage_timer.timeout.connect(self._enter_charging_progress)
+
+        self._discharge_stage_timer = QTimer(self)
+        self._discharge_stage_timer.setSingleShot(True)
+        self._discharge_stage_timer.setInterval(2200)
+        self._discharge_stage_timer.timeout.connect(self._enter_discharging_progress)
 
         chk_track = QCheckBox("🏎️ 开启 ITAC 赛道仪表界面")
         chk_track.toggled.connect(lambda c: self.ds.set_value("trackModeNeedDisplay", 1 if c else 0))
@@ -970,12 +979,79 @@ class ControlPanel(QWidget):
             self._perm_checkboxes["evLight"].setChecked(not is_hev)
             self._perm_checkboxes["evLight"].blockSignals(False)
 
+    def _on_power_changed(self, idx):
+        if idx == 0:
+            # OFF -> ON：恢复电源挡位并重新点亮仪表主显示标志与背景图
+            self.ds.set_value("powerGear", 2)
+            self.clusterPropChanged.emit("isOnDisplayFlag", True)
+        else:
+            self.ds.set_value("powerGear", 0)
+
+    def _on_charge_toggled(self, on):
+        self._charge_stage_timer.stop()
+        if on:
+            if self.chk_dischg.isChecked():
+                self.chk_dischg.setChecked(False)
+            if self.chk_trip.isChecked():
+                self.chk_trip.setChecked(False)
+            soc = int(self.ds.get_value("powerBatterySoc") or 68)
+            soc = max(5, min(99, soc))
+            self.ds.set_value("chargeBatSoc", soc)
+            self.ds.set_value("chargeBatSocDisplay", 1)
+            self.ds.set_value("chargePowerDisplay", 1)
+            self.ds.set_value("chargeFullTime", 2)
+            self.ds.set_value("chargeFullTimeValid", 1)
+            self.ds.set_value("chargeTimeHour", 0)
+            self.ds.set_value("chargeTimeMin", 26)
+            # 先展示充电连接中动画 (index=2)，2.2s 后自动切入充电进度展示 (index=3)
+            self.ds.set_value("chargeInterfaceIndex", 2)
+            self.ds.set_value("chargeNeedDisplay", 1)
+            self._charge_stage_timer.start()
+        else:
+            self.ds.set_value("chargeNeedDisplay", 0)
+            self.ds.set_value("chargeInterfaceIndex", 2)
+
+    def _enter_charging_progress(self):
+        if self.chk_chg.isChecked():
+            self.ds.set_value("chargeInterfaceIndex", 3)
+
+    def _on_discharge_toggled(self, on):
+        self._discharge_stage_timer.stop()
+        if on:
+            if self.chk_chg.isChecked():
+                self.chk_chg.setChecked(False)
+            if self.chk_trip.isChecked():
+                self.chk_trip.setChecked(False)
+            soc = int(self.ds.get_value("powerBatterySoc") or 68)
+            soc = max(15, min(100, soc))
+            self.ds.set_value("chargeBatSoc", soc)
+            self.ds.set_value("chargeBatSocDisplay", 1)
+            self.ds.set_value("dischargePowerDisplay", 1)
+            self.ds.set_value("exterEnergyDisplay", 0)
+            self.ds.set_value("dischargeRemainTime", 1)
+            self.ds.set_value("chargeTimeHour", 4)
+            self.ds.set_value("chargeTimeMin", 20)
+            # 先展示对外放电连接中动画 (index=1)，2.2s 后自动切入对外放电进度展示 (index=2)
+            self.ds.set_value("dischargeInterfaceIndex", 1)
+            self.ds.set_value("dischargeNeedDisplay", 1)
+            self._discharge_stage_timer.start()
+        else:
+            self.ds.set_value("dischargeNeedDisplay", 0)
+            self.ds.set_value("dischargeInterfaceIndex", 1)
+
+    def _enter_discharging_progress(self):
+        if self.chk_dischg.isChecked():
+            self.ds.set_value("dischargeInterfaceIndex", 2)
+
     def _on_left_turn(self, on):
-        # LightCell 原生 freq=6 即为 500ms 硬件级闪烁!
+        # LightCell 需要 leftTurnLightColor === 4 (绿色) 且 freq=6 (500ms 硬件级闪烁)
+        self.ds.set_value("leftTurnLightColor", 4)
         self.ds.set_value("leftTurnLight", 6 if on else 0)
         self.clusterPropChanged.emit("leftTurnLightActive", bool(on))
 
     def _on_right_turn(self, on):
+        # LightCell 需要 rightTurnLightColor === 4 (绿色) 且 freq=6 (500ms 硬件级闪烁)
+        self.ds.set_value("rightTurnLightColor", 4)
         self.ds.set_value("rightTurnLight", 6 if on else 0)
         self.clusterPropChanged.emit("rightTurnLightActive", bool(on))
 

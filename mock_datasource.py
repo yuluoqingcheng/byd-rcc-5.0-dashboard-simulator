@@ -102,11 +102,11 @@ DATA_DEFAULTS = {
     # LightCell freq 规则: 0或2=熄灭, 1=常亮, 5=1000ms慢闪, 6=500ms标准闪烁, 7=250ms快闪
     "leftTurnLight": 0,
     "leftTurnLightFlashTime": 0,
-    "leftTurnLightColor": 0,
+    "leftTurnLightColor": 4,
     "leftTurnLightEndStatus": 0,
     "rightTurnLight": 0,
     "rightTurnLightFlashTime": 0,
-    "rightTurnLightColor": 0,
+    "rightTurnLightColor": 4,
     "rightTurnLightEndStatus": 0,
 
     "okLight": 1,                       # OK Ready 绿灯
@@ -367,11 +367,26 @@ DATA_DEFAULTS = {
     # 充电与放电
     "chargeNeedDisplay": 0,
     "chargeInterfaceIndex": 2,
+    "chargeBatSoc": 68,
+    "chargeBatSocDisplay": 1,
+    "chargePowerDisplay": 1,
     "chargePower": 64.5,
+    "chargeFullTime": 2,
+    "chargeFullTimeValid": 1,
+    "chargeTimeHour": 0,
+    "chargeTimeMin": 26,
     "chargeRemainTimeHour": 0,
     "chargeRemainTimeMin": 26,
+    "chargingTitleName": 0,
+    "superChargeType": 0,
     "dischargeNeedDisplay": 0,
+    "dischargeInterfaceIndex": 1,
     "dischargePower": 3.2,
+    "dischargePowerDisplay": 1,
+    "exterEnergyDisplay": 0,
+    "externalDischargeEnergy": 1.8,
+    "dischargeEnergyUnit": 0,
+    "dischargeRemainTime": 1,
 
     # 熄火本次行程总结 (JourneyInfo / Without_Smart_Travel_Left & Right)
     "journeyInterfaceDisplay": 0,
