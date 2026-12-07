@@ -26,7 +26,7 @@ elif hasattr(sys.stderr, "reconfigure"):
 
 
 APP_NAME = "BYD-RCC-Simulator"
-DEFAULT_VERSION = "v1.2"
+DEFAULT_VERSION = "v1.3"
 
 # 运行 BYD 5.0/5.1 QML 必需保留的 QML 模块目录；其余臃肿模块自动裁剪以减小分发体积
 KEEP_QML_DIRS = {

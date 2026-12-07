@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.2)'
+        description: 'Release version tag (e.g. v1.3)'
         required: false
-        default: 'v1.2'
+        default: 'v1.3'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.2" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.3" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.2" ;;
+              *) VER="v1.3" ;;
             esac
           fi
 
@@ -121,12 +121,12 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新 (v1.2)
-            - **🌐 修复 macOS 下 Web 控制台 WebSocket (`:8698`) 双栈环回连接**：`LocalWsBridge` 同时监听 IPv4 (`127.0.0.1`) 与 IPv6 (`::1`)，彻底解决 macOS 下 `ws://localhost:8698` 解析到 `::1` 导致网页控制台指令无法送达仪表的问题。
-            - **⚡ 充电 & VTOL 对外放电实车状态机自动过渡**：勾选充电（兼容经典充电与 358 帧流光快充）或对外放电后，先播放 2.2 秒连接动画，随后自动切入真实电量 SOC%、电池进度扫光、充/放电功率与预计剩余时长展示，并与行程总结自动互斥切换。
-            - **🚗 修复熄火“本次行程”总结及 2D 车身贴图显示**：将 `MockCarBodyResource` 的 `carBodyThisTrip` / `carBodyItac` / `carBodyApaFront` / `carBodyApaRear` / `carState` 等 16 项属性全部注册为正式 Qt `@Property(str)`，直接加载真实 `qrc:/img_dynasty_carbody/` 车模贴图。
-            - **⬅️➡️ 修复左右转向灯与双闪应急灯显示**：补齐原厂必需的绿色有效色信号 `leftTurnLightColor / rightTurnLightColor = 4`。
-            - **🔌 修复 OFF 熄火下电后再切回 ON 上电黑屏**：重新上电时自动恢复 `isOnDisplayFlag` 并刷新主背景与壁纸。
+            ### 🆕 本次版本亮点更新 (v1.3)
+            - **🦶 新增油门 / 刹车踏板深浅实时仿真引擎（20Hz 物理联动）**：
+              - 支持 **油门深浅 (0%~100%)** 与 **刹车深浅 (0%~100%)** 双滑块无级控制，以及 `⚡ 轻踩35%` / `🚀 地板油` / `🛑 轻刹30%` / `🚨 急刹100%` 一键长按点踩，支持 **松手自动回弹** 与 **松油滑行减速** 开关。
+              - 踩下油门自动按 D/R 挡物理曲线平滑推升车速、瞬时正功率（实时驱动行程能耗曲线与底栏功率条）及电机转速；DM-i 混动模式下深踩油门（≥62%）自动触发发动机点火介入与能量流切换。
+              - 踩下刹车自动点亮 3D 自车红色刹车尾灯与地面反光、触发动能回收负功率曲线并平滑制动减速；踏板空闲时不干扰手动滑块自由微调。
+            - **🌐 包含 v1.2 全部核心修复**：macOS IPv4+IPv6 双栈 WebSocket 环回监听、充/放电连接动画 2.2s 自动过渡至进度展示、熄火行程总结 2D 车模贴图、左右转向/双闪绿灯修复及 OFF→ON 重新上电恢复。
 
             ### 📥 三端免安装客户端下载指引
             - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。

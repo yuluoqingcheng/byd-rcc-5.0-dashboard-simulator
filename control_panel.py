@@ -282,19 +282,97 @@ class ControlPanel(QWidget):
         gr.addWidget(cb_gear_style, 1, 1, 1, 3)
         lay.addWidget(g_gear)
 
+        # 2.5 油门 / 刹车踏板深浅实时仿真
+        g_pedal = QGroupBox("🦶 油门 / 刹车踏板深浅仿真（实时联动车速 / 功率 / 转速 / 刹车灯 / 能量流）")
+        pdl = QGridLayout(g_pedal)
+        pdl.setSpacing(5)
+
+        self._pedal_speed_f = float(self.ds.get_value("speed") or 68.0)
+        self._pedal_power_f = float(self.ds.get_value("power") or 22.0)
+        self._pedal_throttle_hold = False
+        self._pedal_brake_hold = False
+        self._pedal_rebounding = False
+        self._pedal_active_brake_light = False
+
+        self.lb_throttle = QLabel("油门深浅: 0%")
+        self.sl_throttle = QSlider(Qt.Horizontal)
+        self.sl_throttle.setRange(0, 100)
+        self.sl_throttle.setValue(0)
+        self.sl_throttle.setStyleSheet(
+            "QSlider::groove:horizontal { height: 6px; background: #1e293b; border-radius: 3px; }"
+            "QSlider::sub-page:horizontal { background: #10b981; border-radius: 3px; }"
+            "QSlider::handle:horizontal { width: 14px; margin: -4px 0; background: #34d399; border-radius: 7px; }"
+        )
+        self.sl_throttle.valueChanged.connect(self._on_throttle_changed)
+        self.sl_throttle.sliderPressed.connect(lambda: setattr(self, "_pedal_throttle_hold", True))
+        self.sl_throttle.sliderReleased.connect(self._on_throttle_released)
+        pdl.addWidget(self.lb_throttle, 0, 0, 1, 1)
+        pdl.addWidget(self.sl_throttle, 0, 1, 1, 3)
+
+        self.lb_brake = QLabel("刹车深浅: 0%")
+        self.sl_brake = QSlider(Qt.Horizontal)
+        self.sl_brake.setRange(0, 100)
+        self.sl_brake.setValue(0)
+        self.sl_brake.setStyleSheet(
+            "QSlider::groove:horizontal { height: 6px; background: #1e293b; border-radius: 3px; }"
+            "QSlider::sub-page:horizontal { background: #ef4444; border-radius: 3px; }"
+            "QSlider::handle:horizontal { width: 14px; margin: -4px 0; background: #f87171; border-radius: 7px; }"
+        )
+        self.sl_brake.valueChanged.connect(self._on_brake_changed)
+        self.sl_brake.sliderPressed.connect(lambda: setattr(self, "_pedal_brake_hold", True))
+        self.sl_brake.sliderReleased.connect(self._on_brake_released)
+        pdl.addWidget(self.lb_brake, 1, 0, 1, 1)
+        pdl.addWidget(self.sl_brake, 1, 1, 1, 3)
+
+        # 快捷点踩/长按按钮（按住踩下，松手若开启自动回弹则自动归零）
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(4)
+        for txt, kind, val in [
+            ("⚡ 轻踩35%", "throttle", 35),
+            ("🚀 地板油", "throttle", 100),
+            ("🛑 轻刹30%", "brake", 30),
+            ("🚨 急刹100%", "brake", 100),
+        ]:
+            b = QPushButton(txt)
+            b.pressed.connect(lambda k=kind, v=val: self._press_pedal_preset(k, v))
+            b.released.connect(lambda k=kind: self._release_pedal_preset(k))
+            btn_row.addWidget(b)
+        pdl.addLayout(btn_row, 2, 0, 1, 4)
+
+        opt_row = QHBoxLayout()
+        self.chk_pedal_rebound = QCheckBox("松手自动回弹")
+        self.chk_pedal_rebound.setChecked(True)
+        self.chk_pedal_coast = QCheckBox("松油滑行减速")
+        self.chk_pedal_coast.setChecked(False)
+        self.chk_pedal_coast.toggled.connect(self._ensure_pedal_timer)
+        self.lb_pedal_state = QLabel("待命（手动滑块自由控制）")
+        self.lb_pedal_state.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        opt_row.addWidget(self.chk_pedal_rebound)
+        opt_row.addWidget(self.chk_pedal_coast)
+        opt_row.addStretch()
+        opt_row.addWidget(self.lb_pedal_state)
+        pdl.addLayout(opt_row, 3, 0, 1, 4)
+
+        lay.addWidget(g_pedal)
+
+        # 20Hz 踏板物理联动定时器
+        self._pedal_timer = QTimer(self)
+        self._pedal_timer.setInterval(50)
+        self._pedal_timer.timeout.connect(self._pedal_physics_tick)
+
         # 3. 车速、功率、转速、SOC、油量、总里程
         g_val = QGroupBox("📊 速度 / 功率 / 转速 / 油电续航 / 总里程 ODO")
         vl = QGridLayout(g_val)
         self.sl_speed, self.lb_speed = self._add_slider(
-            vl, 0, "车速(km/h)", 0, 220, 68, lambda v: self.ds.set_value("speed", int(v))
+            vl, 0, "车速(km/h)", 0, 220, 68, self._on_manual_speed_changed
         )
         self.sl_power, self.lb_power = self._add_slider(
             vl, 1, "瞬时功率(kW)", -60, 160, 22, self._on_kw_changed
         )
-        self.sl_motor_rpm, _ = self._add_slider(
+        self.sl_motor_rpm, self.lb_motor_rpm = self._add_slider(
             vl, 2, "电机转速(RPM)", 0, 12000, 4680, lambda v: self.clusterPropChanged.emit("frontMotorRpm", int(v))
         )
-        self.sl_eng_rpm, _ = self._add_slider(
+        self.sl_eng_rpm, self.lb_eng_rpm = self._add_slider(
             vl, 3, "发动机转速", 0, 6000, 0, self._on_eng_rpm_changed
         )
         self.sl_soc, _ = self._add_slider(
@@ -951,6 +1029,214 @@ class ControlPanel(QWidget):
             self._perm_checkboxes["epbStatusLight"].setChecked(is_p)
             self._perm_checkboxes["epbStatusLight"].blockSignals(False)
         self.ds.set_value("backCarBeamState", 1 if gval == 2 else 0)
+
+    def _on_manual_speed_changed(self, v):
+        self._pedal_speed_f = float(v)
+        self.ds.set_value("speed", int(v))
+
+    def _on_throttle_changed(self, v):
+        self.lb_throttle.setText(f"油门深浅: {v}%")
+        if v > 0 and self.sl_brake.value() > 0:
+            self.sl_brake.blockSignals(True)
+            self.sl_brake.setValue(0)
+            self.sl_brake.blockSignals(False)
+            self.lb_brake.setText("刹车深浅: 0%")
+        if v > 0:
+            self._pedal_speed_f = float(self.ds.get_value("speed") or 0)
+            self._pedal_power_f = float(self.ds.get_value("power") or 0)
+        self._ensure_pedal_timer()
+
+    def _on_brake_changed(self, v):
+        self.lb_brake.setText(f"刹车深浅: {v}%")
+        if v > 0 and self.sl_throttle.value() > 0:
+            self.sl_throttle.blockSignals(True)
+            self.sl_throttle.setValue(0)
+            self.sl_throttle.blockSignals(False)
+            self.lb_throttle.setText("油门深浅: 0%")
+        if v > 0:
+            self._pedal_speed_f = float(self.ds.get_value("speed") or 0)
+            self._pedal_power_f = float(self.ds.get_value("power") or 0)
+        self._ensure_pedal_timer()
+
+    def _on_throttle_released(self):
+        self._pedal_throttle_hold = False
+        if self.chk_pedal_rebound.isChecked() and self.sl_throttle.value() > 0:
+            self._pedal_rebounding = True
+            self._ensure_pedal_timer()
+
+    def _on_brake_released(self):
+        self._pedal_brake_hold = False
+        if self.chk_pedal_rebound.isChecked() and self.sl_brake.value() > 0:
+            self._pedal_rebounding = True
+            self._ensure_pedal_timer()
+
+    def _press_pedal_preset(self, kind, val):
+        self._pedal_rebounding = False
+        self._pedal_speed_f = float(self.ds.get_value("speed") or 0)
+        self._pedal_power_f = float(self.ds.get_value("power") or 0)
+        if kind == "throttle":
+            self._pedal_throttle_hold = True
+            self._pedal_brake_hold = False
+            self.sl_throttle.setValue(val)
+        else:
+            self._pedal_brake_hold = True
+            self._pedal_throttle_hold = False
+            self.sl_brake.setValue(val)
+        self._ensure_pedal_timer()
+
+    def _release_pedal_preset(self, kind):
+        if kind == "throttle":
+            self._on_throttle_released()
+        else:
+            self._on_brake_released()
+
+    def _ensure_pedal_timer(self, _=None):
+        need_run = (
+            self.sl_throttle.value() > 0
+            or self.sl_brake.value() > 0
+            or self._pedal_rebounding
+            or self.chk_pedal_coast.isChecked()
+        )
+        if need_run and not self._pedal_timer.isActive():
+            self._pedal_speed_f = float(self.ds.get_value("speed") or 0)
+            self._pedal_power_f = float(self.ds.get_value("power") or 0)
+            self._pedal_timer.start()
+
+    def _sync_slider_ui(self, sl, lbl, title, val):
+        iv = int(round(val))
+        iv = max(sl.minimum(), min(sl.maximum(), iv))
+        if sl.value() != iv:
+            sl.blockSignals(True)
+            sl.setValue(iv)
+            sl.blockSignals(False)
+        lbl.setText(f"{title}: {iv}")
+
+    def _pedal_physics_tick(self):
+        dt = 0.05  # 20Hz
+        thr = self.sl_throttle.value()
+        brk = self.sl_brake.value()
+
+        # 松手自动平滑回弹归零
+        if self._pedal_rebounding:
+            changed = False
+            if not self._pedal_throttle_hold and thr > 0:
+                thr = max(0, thr - 18)
+                self.sl_throttle.blockSignals(True)
+                self.sl_throttle.setValue(thr)
+                self.sl_throttle.blockSignals(False)
+                self.lb_throttle.setText(f"油门深浅: {thr}%")
+                changed = True
+            if not self._pedal_brake_hold and brk > 0:
+                brk = max(0, brk - 18)
+                self.sl_brake.blockSignals(True)
+                self.sl_brake.setValue(brk)
+                self.sl_brake.blockSignals(False)
+                self.lb_brake.setText(f"刹车深浅: {brk}%")
+                changed = True
+            if not changed:
+                self._pedal_rebounding = False
+
+        gear = int(self.ds.get_value("gearMode") or 4)
+        veh_type = int(self.ds.get_value("vehicleType") or 3)
+        is_hev_car = (veh_type != 0)
+        spd = self._pedal_speed_f
+
+        # 1. 刹车灯联动 (刹车深度 > 3% 即点亮 3D 自车红色刹车尾灯与反光)
+        brake_on = (brk > 3)
+        if brake_on != self._pedal_active_brake_light:
+            self._pedal_active_brake_light = brake_on
+            self.ds.set_value("brakeBeamState", 1 if brake_on else 0)
+
+        # 2. 速度与瞬时功率物理计算
+        if brk > 0:
+            brk_norm = brk / 100.0
+            decel = (brk_norm ** 1.1) * 32.0 + 2.0
+            spd = max(0.0, spd - decel * dt)
+            # 行驶中刹车触发强动能回收负功率，刹停后回零
+            target_kw = -(10.0 + brk_norm * 48.0) * min(1.0, spd / 12.0) if spd > 1.0 else 0.0
+            state_txt = f"🛑 制动回收 ({brk}%)" if spd > 1.0 else f"🛑 已刹停 ({brk}%)"
+            state_color = "#f87171"
+        elif thr > 0:
+            thr_norm = thr / 100.0
+            if gear == 4:  # D 前进挡
+                accel = (thr_norm ** 1.15) * 14.0 - (0.00025 * spd * spd)
+                spd = max(0.0, min(200.0, spd + accel * dt))
+                target_kw = 6.0 + (thr_norm ** 1.25) * 148.0
+                if is_hev_car and thr >= 62:
+                    state_txt = f"🔥 混动全力加速 ({thr}%)"
+                    state_color = "#fb923c"
+                else:
+                    state_txt = f"⚡ 纯电加速 ({thr}%)"
+                    state_color = "#34d399"
+            elif gear == 2:  # R 倒车挡（限速 35 km/h）
+                accel = (thr_norm ** 1.1) * 7.5
+                spd = max(0.0, min(35.0, spd + accel * dt))
+                target_kw = 4.0 + thr_norm * 26.0
+                state_txt = f"↩️ 倒车加速 ({thr}%)"
+                state_color = "#38bdf8"
+            else:  # P / N 挡踩油门：车速锁定 0，微弱怠速/发电反馈
+                spd = 0.0
+                target_kw = thr_norm * 12.0 if is_hev_car else 0.0
+                state_txt = f"🅿️ 空/驻车挡踩油门 ({thr}%)"
+                state_color = "#94a3b8"
+        else:
+            # 双踏板均松开
+            if self.chk_pedal_coast.isChecked() and spd > 0.2:
+                coast_decel = 2.2 + 0.018 * spd
+                spd = max(0.0, spd - coast_decel * dt)
+                target_kw = -(4.0 + min(10.0, spd * 0.12)) if spd > 2.0 else 0.0
+                state_txt = "🍃 松油滑行回收中"
+                state_color = "#38bdf8"
+            else:
+                target_kw = 0.0
+                state_txt = "待命（手动滑块自由控制）"
+                state_color = "#94a3b8"
+
+        self._pedal_speed_f = spd
+        # 一阶低通阻尼让功率曲线 (TripPowerCard) 更加丝滑真实
+        self._pedal_power_f += (target_kw - self._pedal_power_f) * 0.28
+        if abs(self._pedal_power_f) < 0.2 and thr == 0 and brk == 0:
+            self._pedal_power_f = 0.0
+
+        kw_val = round(self._pedal_power_f, 1)
+        spd_int = int(round(spd))
+
+        # 3. 写入车速、功率、能量流、电机/发动机转速
+        self.ds.set_value("speed", spd_int)
+        self._sync_slider_ui(self.sl_speed, self.lb_speed, "车速(km/h)", spd_int)
+
+        self._on_kw_changed(kw_val)
+        self._sync_slider_ui(self.sl_power, self.lb_power, "瞬时功率(kW)", kw_val)
+
+        motor_rpm = int(min(12000, spd * 72.0))
+        self.clusterPropChanged.emit("frontMotorRpm", motor_rpm)
+        self._sync_slider_ui(self.sl_motor_rpm, self.lb_motor_rpm, "电机转速(RPM)", motor_rpm)
+
+        # 混动急加速 (>62% 油门) 自动触发 DM-i 发动机点火介入，回落 (<45%) 自动熄火
+        cur_eng = int(self.ds.get_value("engineSpeed") or 0)
+        if is_hev_car and thr >= 62 and gear in (2, 4):
+            target_eng = int(1600 + ((thr - 62) / 38.0) * 3400 + spd * 8.0)
+            target_eng = min(6000, target_eng)
+            self._on_eng_rpm_changed(target_eng)
+            self.ds.set_value("engineEnergyFlowDirection", 3)
+            self._sync_slider_ui(self.sl_eng_rpm, self.lb_eng_rpm, "发动机转速", target_eng)
+        elif cur_eng > 0 and thr < 45:
+            self._on_eng_rpm_changed(0)
+            self.ds.set_value("engineEnergyFlowDirection", 0)
+            self._sync_slider_ui(self.sl_eng_rpm, self.lb_eng_rpm, "发动机转速", 0)
+
+        self.lb_pedal_state.setText(state_txt)
+        self.lb_pedal_state.setStyleSheet(f"color: {state_color}; font-size: 11px;")
+
+        # 4. 全部静止且无需滑行时自动停表，不占 CPU 也不干扰手动滑块
+        if (
+            thr == 0
+            and brk == 0
+            and not self._pedal_rebounding
+            and abs(self._pedal_power_f) < 0.1
+            and (not self.chk_pedal_coast.isChecked() or spd <= 0.1)
+        ):
+            self._pedal_timer.stop()
 
     def _on_kw_changed(self, kw):
         self.ds.set_value("power", float(kw))
