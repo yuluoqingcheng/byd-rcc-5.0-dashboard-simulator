@@ -412,6 +412,7 @@ DATA_DEFAULTS = {
 
     # ================= 8. 方向盘按键消息枚举常量 =================
     "SEND_MSG_ID_LEFT_KEY_MENU_LONG_PRESS": 1,
+    "SEND_MSG_ID_POWER_ON_ANIM": 1,
     "SEND_MSG_ID_LEFT_KEY_MENU_PRESS": 2,
     "SEND_MSG_ID_RIGHT_KEY_UP_PRESS": 3,
     "SEND_MSG_ID_RIGHT_KEY_DOWN_PRESS": 4,

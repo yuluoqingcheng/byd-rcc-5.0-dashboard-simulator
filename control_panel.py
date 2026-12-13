@@ -154,6 +154,19 @@ class ControlPanel(QWidget):
         self.btn_auto_drive.setCheckable(True)
         self.btn_auto_drive.toggled.connect(self._toggle_auto_drive)
         sg.addWidget(self.btn_auto_drive, 2, 0, 1, 3)
+
+        btn_boot_full = QPushButton("🎬 OK开机+入场")
+        btn_boot_full.setToolTip("播放原厂 75 帧 OK 上电动画，结束后自动衔接主界面分层入场动效")
+        btn_boot_full.clicked.connect(self.demo_power_on_anim)
+        btn_boot_fast = QPushButton("⚡ 仅看上电入场")
+        btn_boot_fast.setToolTip("跳过 75 帧开机 LOGO，直接演示上电结束后的主界面分层入场动效")
+        btn_boot_fast.clicked.connect(self.demo_power_on_entry_only)
+        btn_off_trip = QPushButton("🌙 熄火→行程总结")
+        btn_off_trip.setToolTip("从行车状态一键熄火下电，演示行车界面退场 + 本次行程总结入场动效")
+        btn_off_trip.clicked.connect(self.demo_power_off_summary)
+        sg.addWidget(btn_boot_full, 3, 0)
+        sg.addWidget(btn_boot_fast, 3, 1)
+        sg.addWidget(btn_off_trip, 3, 2)
         root.addWidget(scene_box)
 
         # 2. 五大分页总控
@@ -1286,11 +1299,85 @@ class ControlPanel(QWidget):
 
     def _on_power_changed(self, idx):
         if idx == 0:
-            # OFF -> ON：恢复电源挡位并重新点亮仪表主显示标志与背景图
+            # OFF -> ON：清除熄火行程总结，恢复电源挡位并触发上电入场动效
+            if self.chk_trip.isChecked():
+                self.chk_trip.blockSignals(True)
+                self.chk_trip.setChecked(False)
+                self.chk_trip.blockSignals(False)
+            self.ds.set_value("journeyInterfaceDisplay", 0)
             self.ds.set_value("powerGear", 2)
             self.clusterPropChanged.emit("isOnDisplayFlag", True)
         else:
             self.ds.set_value("powerGear", 0)
+
+    def _trigger_boot_sequence(self, anim_param: int):
+        """演示 OK 上电动画结束 -> 主界面入场（anim_param=-1 完整75帧开机动画；0 跳过LOGO直看入场）"""
+        self._clear_fullscreen_overlays()
+        self.cb_power.blockSignals(True)
+        self.cb_power.setCurrentIndex(1)
+        self.cb_power.blockSignals(False)
+        self.ds.set_value("journeyInterfaceDisplay", 0)
+        self.ds.set_value("powerGear", 0)
+        self.clusterPropChanged.emit("isOnDisplayFlag", False)
+
+        def _start_on():
+            self.cb_power.blockSignals(True)
+            self.cb_power.setCurrentIndex(0)
+            self.cb_power.blockSignals(False)
+            self.ds.set_value("powerGear", 2)
+            msg_id = int(self.ds.get_value("SEND_MSG_ID_POWER_ON_ANIM") or 1)
+            self.ds.emit_plugin_msg(msg_id, int(anim_param))
+
+        QTimer.singleShot(90, _start_on)
+
+    def demo_power_on_anim(self):
+        self._trigger_boot_sequence(-1)
+
+    def demo_power_on_entry_only(self):
+        self._trigger_boot_sequence(0)
+
+    def demo_power_off_summary(self):
+        """演示 行车界面退场 -> 熄火行程总结分层入场"""
+        if self.chk_chg.isChecked():
+            self.chk_chg.setChecked(False)
+        if self.chk_dischg.isChecked():
+            self.chk_dischg.setChecked(False)
+        self.ds.set_value("journeyMileDisplay", 1)
+        self.ds.set_value("journeyMileText", 28.6)
+        self.ds.set_value("journeyTimeDisplay", 1)
+        self.ds.set_value("journeyTimeHourText", 0.0)
+        self.ds.set_value("journeyTimeMinText", 42.0)
+        self.ds.set_value("journeyPowerConsumeDisplay", 1)
+        self.ds.set_value("journeyPowerConsume", 6.8)
+        self.ds.set_value("journeyFuelConsumeDisplay", 1)
+        self.ds.set_value("journeyFuelConsume", 0.5)
+
+        def _do_off():
+            self._set_gear(1)
+            self.sl_speed.setValue(0)
+            self.cb_power.blockSignals(True)
+            self.cb_power.setCurrentIndex(1)
+            self.cb_power.blockSignals(False)
+            self.ds.set_value("powerGear", 0)
+            self.chk_trip.blockSignals(True)
+            self.chk_trip.setChecked(True)
+            self.chk_trip.blockSignals(False)
+            self.ds.set_value("journeyInterfaceDisplay", 1)
+
+        # 若当前已在熄火总结页，先瞬切回 ON 120ms 再演示完整下电过渡
+        if self.ds.get_value("journeyInterfaceDisplay") == 1 or self.ds.get_value("powerGear") != 2:
+            self.chk_trip.blockSignals(True)
+            self.chk_trip.setChecked(False)
+            self.chk_trip.blockSignals(False)
+            self.ds.set_value("journeyInterfaceDisplay", 0)
+            self.cb_power.blockSignals(True)
+            self.cb_power.setCurrentIndex(0)
+            self.cb_power.blockSignals(False)
+            self.ds.set_value("powerGear", 2)
+            self.clusterPropChanged.emit("isOnDisplayFlag", True)
+            QTimer.singleShot(260, _do_off)
+        else:
+            _do_off()
 
     def _on_charge_toggled(self, on):
         self._charge_stage_timer.stop()
@@ -1479,10 +1566,7 @@ class ControlPanel(QWidget):
         self._trigger_preset_popup()
 
     def preset_power_off_trip(self):
-        self._clear_fullscreen_overlays()
-        self._set_gear(1)
-        self.sl_speed.setValue(0)
-        self.chk_trip.setChecked(True)
+        self.demo_power_off_summary()
 
     # ---------- 动态巡航演示 ----------
     def _toggle_auto_drive(self, on):

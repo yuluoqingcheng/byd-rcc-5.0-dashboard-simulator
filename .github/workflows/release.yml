@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.4)'
+        description: 'Release version tag (e.g. v1.5)'
         required: false
-        default: 'v1.4'
+        default: 'v1.5'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.4" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.5" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.4" ;;
+              *) VER="v1.5" ;;
             esac
           fi
 
@@ -121,9 +121,11 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新 (v1.4)
-            - **⚡ 新增强制 EV (蓝色) 独立仿真开关**：在「常驻指示灯」区域新增 `强制 EV (蓝)` 一键切换开关，实时下发原厂 `evLightColor = 5` 并自动联动 `evLight = 1` / `hevLight = 0`，方便一键验证原版蓝色 `EV` 图标与实验 UI 蓝色小车/闪电状态。
-            - **🦶 延续 v1.3 油门 / 刹车踏板深浅 20Hz 物理联动与 v1.2 全量修复**：支持无级踏板滑块、一键点踩、松手回弹、混动深踩点火、刹车尾灯与动能回收曲线、IPv4+IPv6 双栈 WebSocket 桥接及充/放电动画联动。
+            ### 🆕 本次版本亮点更新 (v1.5)
+            - **🎬 新增 OK 上电开机动画 + 入场过渡 & 熄火行程总结一键演示**：
+              - 顶部工况区新增 **`🎬 OK开机+入场`**（下发原厂 `SEND_MSG_ID_POWER_ON_ANIM` 完整播放 75 帧开机动画并无缝衔接主界面分层入场）、**`⚡ 仅看上电入场`**（跳过开机 LOGO 直看分层入场）与 **`🌙 熄火→行程总结`**（自动填充行程里程/用时/电耗/油耗并演示行车界面退场 + 行程总结页分层入场）。
+              - 切换 `电源: OFF ↔ ON` 时自动联动清除行程页并触发上电入场过渡。
+            - **⚡ 延续 v1.4 强制 EV (蓝色) 开关 & v1.3 踏板物理联动**：支持 `强制 EV (蓝)` (`evLightColor=5`)、油门/刹车 20Hz 物理踏板仿真及全量实车信号控制。
 
             ### 📥 三端免安装客户端下载指引
             - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。
