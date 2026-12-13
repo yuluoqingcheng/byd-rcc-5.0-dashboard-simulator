@@ -70,7 +70,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v1.5"
+APP_VERSION = "v1.6"
 
 
 def get_app_data_dir() -> str:
@@ -404,6 +404,7 @@ class HighPreciseTimer(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._timer = QTimer(self)
+        self._timer.setInterval(40)
         self._timer.timeout.connect(self.triggered.emit)
         self._interval = 40
         self._repeat = True
@@ -1141,19 +1142,17 @@ class DualLayerRccEngine:
         self.assets_rcc = ""
         self.assets_sig = ""
         self.code_rcc = ""
-        self.bridge_rcc = os.path.join(self.base_cache_dir, "singleton_bridge.rcc")
+        self.bridge_rcc = os.path.join(self.base_cache_dir, "singleton_bridge_v2.rcc")
 
     def _ensure_singleton_bridge_rcc(self):
         if os.path.isfile(self.bridge_rcc):
             return
-        bridge_dir = os.path.join(self.base_cache_dir, "bridge_tmp")
+        bridge_dir = os.path.join(self.base_cache_dir, "bridge_tmp_v2")
         os.makedirs(bridge_dir, exist_ok=True)
         qmldir_file = os.path.join(bridge_dir, "qmldir")
         with open(qmldir_file, "w", encoding="utf-8") as f:
+            # 仅桥接 PopupSource，绝不覆盖 Dynasty / DynastySpecial 皮肤自带的 ImageSource 与 Constants
             f.write(
-                "singleton Constants 1.0 qrc:/platform_qml/imports/PlatformCommon/Constants.qml\n"
-                "singleton ImageSource 1.0 qrc:/platform_qml/imports/PlatformCommon/ImageSource.qml\n"
-                "singleton NaviImageSource 1.0 qrc:/platform_qml/imports/PlatformCommon/NaviImageSource.qml\n"
                 "singleton PopupSource 1.0 qrc:/platform_qml/common/PopupSource.qml\n"
             )
         qrc_file = os.path.join(bridge_dir, "bridge.qrc")
@@ -1299,10 +1298,8 @@ class DualLayerRccEngine:
             ws_cache = os.path.dirname(self.code_rcc)
             qmldir_path = os.path.join(ws_cache, "common_singleton_qmldir")
             with open(qmldir_path, "w", encoding="utf-8") as f:
+                # 仅桥接 PopupSource，绝不覆盖 Dynasty / DynastySpecial 皮肤自带的 ImageSource 与 Constants
                 f.write(
-                    "singleton Constants 1.0 Constants.qml\n"
-                    "singleton ImageSource 1.0 ImageSource.qml\n"
-                    "singleton NaviImageSource 1.0 NaviImageSource.qml\n"
                     "singleton PopupSource 1.0 PopupSource.qml\n"
                 )
 
@@ -1317,9 +1314,6 @@ class DualLayerRccEngine:
             if platform_qml_dir:
                 extra = [
                     ("common/singleton/qmldir", qmldir_path),
-                    ("common/singleton/Constants.qml", os.path.join(platform_qml_dir, "imports/PlatformCommon/Constants.qml")),
-                    ("common/singleton/ImageSource.qml", os.path.join(platform_qml_dir, "imports/PlatformCommon/ImageSource.qml")),
-                    ("common/singleton/NaviImageSource.qml", os.path.join(platform_qml_dir, "imports/PlatformCommon/NaviImageSource.qml")),
                     ("common/singleton/PopupSource.qml", os.path.join(platform_qml_dir, "common/PopupSource.qml")),
                 ]
                 for alias, full in extra:
