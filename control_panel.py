@@ -484,6 +484,25 @@ class ControlPanel(QWidget):
         pl.addWidget(QLabel("限速值:"), row_avh + 1, 1)
         pl.addWidget(sp_tsr, row_avh + 1, 2)
 
+        chk_force_ev = QCheckBox("强制 EV (蓝)")
+        chk_force_ev.setChecked(False)
+        def _on_force_ev(checked):
+            self.ds.set_value("evLightColor", 5 if checked else 0)
+            if checked:
+                self.ds.set_value("evLight", 1)
+                self.ds.set_value("hevLight", 0)
+                if "evLight" in self._perm_checkboxes:
+                    self._perm_checkboxes["evLight"].blockSignals(True)
+                    self._perm_checkboxes["evLight"].setChecked(True)
+                    self._perm_checkboxes["evLight"].blockSignals(False)
+                if "hevLight" in self._perm_checkboxes:
+                    self._perm_checkboxes["hevLight"].blockSignals(True)
+                    self._perm_checkboxes["hevLight"].setChecked(False)
+                    self._perm_checkboxes["hevLight"].blockSignals(False)
+        chk_force_ev.toggled.connect(_on_force_ev)
+        self._chk_force_ev = chk_force_ev
+        pl.addWidget(chk_force_ev, row_avh + 2, 0, 1, 2)
+
         lay.addWidget(g_perm)
 
         # 2. 43路故障与功能轮巡指示灯 (左右 B1~B6 槽位真实轮巡)
