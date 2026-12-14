@@ -70,7 +70,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v1.7"
+APP_VERSION = "v1.8"
 
 
 def get_app_data_dir() -> str:

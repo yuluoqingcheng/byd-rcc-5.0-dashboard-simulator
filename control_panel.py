@@ -396,7 +396,7 @@ class ControlPanel(QWidget):
             vl, 1, "瞬时功率(kW)", -60, 160, 22, self._on_kw_changed
         )
         self.sl_motor_rpm, self.lb_motor_rpm = self._add_slider(
-            vl, 2, "电机转速(RPM)", 0, 12000, 4680, lambda v: self.clusterPropChanged.emit("frontMotorRpm", int(v))
+            vl, 2, "电机转速(RPM)", 0, 18000, 4680, lambda v: self.clusterPropChanged.emit("frontMotorRpm", int(v))
         )
         self.sl_eng_rpm, self.lb_eng_rpm = self._add_slider(
             vl, 3, "发动机转速", 0, 6000, 0, self._on_eng_rpm_changed
@@ -1271,7 +1271,7 @@ class ControlPanel(QWidget):
         self._on_kw_changed(kw_val)
         self._sync_slider_ui(self.sl_power, self.lb_power, "瞬时功率(kW)", kw_val)
 
-        motor_rpm = int(min(12000, spd * 72.0))
+        motor_rpm = int(min(18000, spd * 90.0))
         self.clusterPropChanged.emit("frontMotorRpm", motor_rpm)
         self._sync_slider_ui(self.sl_motor_rpm, self.lb_motor_rpm, "电机转速(RPM)", motor_rpm)
 

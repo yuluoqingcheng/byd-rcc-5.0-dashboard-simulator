@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.7)'
+        description: 'Release version tag (e.g. v1.8)'
         required: false
-        default: 'v1.7'
+        default: 'v1.8'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.7" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.8" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.7" ;;
+              *) VER="v1.8" ;;
             esac
           fi
 
@@ -121,9 +121,9 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新 (v1.7)
-            - **🗺️ 新增底层 1920×720 昼夜自适应仿真矢量导航地图**：在仪表渲染层下方内置高德风格城市道路/公园/河道/高架/规划路线与自车光标，小屏地图与全屏地图通过仪表真实的 `OpacityMask` 挖孔直接透出底层地图，并随昼夜模式自动切换深浅地图配色；同步修复未开电子后视镜时蓝色流媒体底框遮挡地图的问题。
-            - **🧭 顶栏新增一键地图预览 + 导航全状态测试**：右侧总控台顶部快捷区新增 **`🧭 简易导航` / `🗺️ 小屏地图` / `🌍 全屏地图`** 一键直达按钮；`左右菜单` 页签新增 **导航状态 (`naviState: 0/1/2`)**、**全屏右卡切换（多媒体/胎压/能耗/功率）** 及 **简易导航有引导/无引导提示卡** 快捷切换。
+            ### 🆕 本次版本亮点更新 (v1.8)
+            - **⚡ 开放电机最高转速模拟上限至 `18000 RPM`**：左侧滑块与油门踏板物理联动上限同步由 `12000 RPM` 提升至 `18000 RPM`（200 km/h 满速可直达 18000 RPM），方便测试左侧卡片 8 高转速动态扩量程（`0~12` → `0~18`）效果。
+            - **🗺️ 完整保留 v1.7 底层 1920×720 昼夜仿真矢量地图与一键地图切换**：支持 `🧭 简易导航` / `🗺️ 小屏地图` / `🌍 全屏地图`、`naviState` 切换与全屏右卡切换。
             - **💧 完整保留 v1.6 水滴开机序列帧、v1.5 上下电分层动效与 v1.4 强制 EV (蓝) 仿真能力**。
 
             ### 📥 三端免安装客户端下载指引
