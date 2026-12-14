@@ -676,7 +676,7 @@ class MockSaveSettings(QObject):
 
     @Property(int, constant=True)
     def firstLevelMenuCountOceanSeries(self):
-        return 4
+        return 5
 
     @Property(int, notify=rootFirstLevelMenuIndexChanged)
     def rootFirstLevelMenuIndex(self):
@@ -684,7 +684,7 @@ class MockSaveSettings(QObject):
 
     @rootFirstLevelMenuIndex.setter
     def rootFirstLevelMenuIndex(self, val):
-        v = int(val) % 4
+        v = int(val) % 5
         if self._idx1 != v:
             self._idx1 = v
             self.rootFirstLevelMenuIndexChanged.emit()

@@ -587,8 +587,8 @@ class ControlPanel(QWidget):
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
-        # 1. 左侧 9 张卡片切换 + 方向盘按键
-        g_left = QGroupBox("⬅️ 左侧行车信息菜单 (9张卡片直达)")
+        # 1. 左侧 10 张卡片切换 + 方向盘按键
+        g_left = QGroupBox("⬅️ 左侧行车信息菜单 (10张卡片直达)")
         ll = QGridLayout(g_left)
 
         self.cb_left_card = QComboBox()
@@ -602,6 +602,7 @@ class ControlPanel(QWidget):
             "6 - 实时功率动态曲线 (7.0卡片)",
             "7 - 全景动态能量流小车",
             "8 - 电机/发动机转速表卡片",
+            "9 - 悬浮琉璃双环转速表 (电机18000+发动机6000)",
         ])
         self.cb_left_card.currentIndexChanged.connect(lambda i: self.leftCardChanged.emit(i))
         ll.addWidget(QLabel("选择左卡:"), 0, 0)
@@ -619,8 +620,8 @@ class ControlPanel(QWidget):
         ll.addWidget(btn_l_roll, 1, 2, 1, 2)
         lay.addWidget(g_left)
 
-        # 2. 右侧 4 张卡片切换
-        g_right = QGroupBox("➡️ 右侧多媒体 / 导航 / 设置 / 加速计时菜单")
+        # 2. 右侧 5 张卡片切换
+        g_right = QGroupBox("➡️ 右侧多媒体 / 导航 / 设置 / 加速计时 / 功率双环菜单")
         rl = QGridLayout(g_right)
 
         self.cb_right_card = QComboBox()
@@ -629,6 +630,7 @@ class ControlPanel(QWidget):
             "1 - 导航卡片 (路口转向箭头+路名+距离)",
             "2 - 超速提醒设置卡片",
             "3 - 百公里加速计时器卡片",
+            "4 - 悬浮琉璃双环功率表 (功率-60~160kW+油耗)",
         ])
         self.cb_right_card.currentIndexChanged.connect(lambda i: self.rightCardChanged.emit(i))
         rl.addWidget(QLabel("选择右卡:"), 0, 0)
