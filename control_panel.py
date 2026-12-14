@@ -167,6 +167,19 @@ class ControlPanel(QWidget):
         sg.addWidget(btn_boot_full, 3, 0)
         sg.addWidget(btn_boot_fast, 3, 1)
         sg.addWidget(btn_off_trip, 3, 2)
+
+        btn_map_simple = QPushButton("🧭 简易导航")
+        btn_map_simple.setToolTip("一键切到右侧简易导航卡片（可在【左右菜单】页切换有引导/无引导提示态）")
+        btn_map_simple.clicked.connect(lambda: self.apply_navi_preview(2))
+        btn_map_small = QPushButton("🗺️ 小屏地图")
+        btn_map_small.setToolTip("一键切到右侧小屏地图模式（透过真实 OpacityMask 显示底层仿真地图）")
+        btn_map_small.clicked.connect(lambda: self.apply_navi_preview(3))
+        btn_map_full = QPushButton("🌍 全屏地图")
+        btn_map_full.setToolTip("一键切到全屏地图模式（带右侧独立信息卡片，可在【左右菜单】页切换巡航/引导态）")
+        btn_map_full.clicked.connect(lambda: self.apply_navi_preview(4))
+        sg.addWidget(btn_map_simple, 4, 0)
+        sg.addWidget(btn_map_small, 4, 1)
+        sg.addWidget(btn_map_full, 4, 2)
         root.addWidget(scene_box)
 
         # 2. 五大分页总控
@@ -654,37 +667,55 @@ class ControlPanel(QWidget):
         rl.addWidget(chk_pause, 3, 2, 1, 2)
 
         # 导航参数控制
-        cb_navi_mode = QComboBox()
-        cb_navi_mode.addItems(["简易导航卡片 (2)", "关闭导航 (1)", "小屏导航 (3)", "全屏导航 (4)"])
-        navi_vals = [2, 1, 3, 4]
-        cb_navi_mode.currentIndexChanged.connect(
-            lambda i: (self.ds.set_value("naviType", navi_vals[i]), self.clusterPropChanged.emit("navimod", navi_vals[i]))
-        )
+        self.cb_navi_mode = QComboBox()
+        self.cb_navi_mode.addItems(["简易导航卡片 (2)", "关闭导航 (1)", "小屏地图 (3)", "全屏地图 (4)"])
+        self._navi_vals = [2, 1, 3, 4]
+        self.cb_navi_mode.currentIndexChanged.connect(self._on_navi_mode_combo_changed)
         rl.addWidget(QLabel("导航模式:"), 4, 0)
-        rl.addWidget(cb_navi_mode, 4, 1)
+        rl.addWidget(self.cb_navi_mode, 4, 1)
 
-        sp_nav_dis = QSpinBox()
-        sp_nav_dis.setRange(0, 50000)
-        sp_nav_dis.setSingleStep(50)
-        sp_nav_dis.setValue(360)
-        sp_nav_dis.setSuffix(" m")
-        sp_nav_dis.valueChanged.connect(lambda v: self.ds.set_value("nextRoadDisAuto", int(v)))
+        self.sp_nav_dis = QSpinBox()
+        self.sp_nav_dis.setRange(0, 50000)
+        self.sp_nav_dis.setSingleStep(50)
+        self.sp_nav_dis.setValue(360)
+        self.sp_nav_dis.setSuffix(" m")
+        self.sp_nav_dis.valueChanged.connect(lambda v: self.ds.set_value("nextRoadDisAuto", int(v)))
         rl.addWidget(QLabel("路口距离:"), 4, 2)
-        rl.addWidget(sp_nav_dis, 4, 3)
+        rl.addWidget(self.sp_nav_dis, 4, 3)
 
-        ed_road = QLineEdit("深南大道")
-        ed_road.textChanged.connect(lambda t: self.ds.set_value("nextRoadName", t))
-        cb_turn_icon = QComboBox()
-        self._turn_icons = [("右转 (2)", 2), ("左转 (1)", 1), ("直行 (11)", 11), ("左前方 (4)", 4), ("右前方 (6)", 6)]
+        self.ed_road = QLineEdit("深南大道")
+        self.ed_road.textChanged.connect(lambda t: self.ds.set_value("nextRoadName", t))
+        self.cb_turn_icon = QComboBox()
+        self._turn_icons = [("右转 (2)", 2), ("左转 (1)", 1), ("直行 (11)", 11), ("左前方 (4)", 4), ("右前方 (6)", 6), ("无转向 (0)", 0)]
         for txt, _ in self._turn_icons:
-            cb_turn_icon.addItem(txt)
-        cb_turn_icon.currentIndexChanged.connect(
+            self.cb_turn_icon.addItem(txt)
+        self.cb_turn_icon.currentIndexChanged.connect(
             lambda i: self.ds.set_value("turnIconId", self._turn_icons[i][1])
         )
         rl.addWidget(QLabel("下个路名:"), 5, 0)
-        rl.addWidget(ed_road, 5, 1)
+        rl.addWidget(self.ed_road, 5, 1)
         rl.addWidget(QLabel("转向标:"), 5, 2)
-        rl.addWidget(cb_turn_icon, 5, 3)
+        rl.addWidget(self.cb_turn_icon, 5, 3)
+
+        self.cb_navi_state = QComboBox()
+        self.cb_navi_state.addItems(["0 - 待机/巡航(全屏带右卡)", "1 - 导航巡航(全屏带右卡)", "2 - 引导中(全屏右侧挖孔)"])
+        self.cb_navi_state.setCurrentIndex(0)
+        self.cb_navi_state.currentIndexChanged.connect(lambda i: self.ds.set_value("naviState", int(i)))
+        rl.addWidget(QLabel("导航状态:"), 6, 0)
+        rl.addWidget(self.cb_navi_state, 6, 1)
+
+        self.cb_full_right_card = QComboBox()
+        self.cb_full_right_card.addItems(["0 - 多媒体卡片", "1 - 胎压卡片", "2 - 50km能耗", "3 - 累计能耗", "4 - 行程功率"])
+        self.cb_full_right_card.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("navirightInfo", int(i)))
+        rl.addWidget(QLabel("全屏右卡:"), 6, 2)
+        rl.addWidget(self.cb_full_right_card, 6, 3)
+
+        btn_simple_empty = QPushButton("🧪 测简易导航无引导态(显示提示卡)")
+        btn_simple_empty.clicked.connect(self._test_simple_navi_empty)
+        btn_simple_guided = QPushButton("🧭 恢复简易导航引导数据")
+        btn_simple_guided.clicked.connect(self._test_simple_navi_guided)
+        rl.addWidget(btn_simple_empty, 7, 0, 1, 2)
+        rl.addWidget(btn_simple_guided, 7, 2, 1, 2)
 
         lay.addWidget(g_right)
 
@@ -1633,3 +1664,77 @@ class ControlPanel(QWidget):
         self.lb_sr_x.setText(f"横向车道X(分米,左+右-): {self.sl_sr_x.value()}")
         self.lb_sr_y.setText(f"前后距离Y(米): {self.sl_sr_y.value()}")
         self.sr_sim.update_single_slot(slot_idx, tp, pos_x, pos_y, warning=warn)
+
+    # ---------- 地图/导航一键预览控制 ----------
+    def _on_navi_mode_combo_changed(self, idx: int):
+        if 0 <= idx < len(self._navi_vals):
+            self.apply_navi_preview(self._navi_vals[idx], from_combo=True)
+
+    def apply_navi_preview(self, mode: int, from_combo: bool = False):
+        # 切到正常行车 ON 态 (POWER_GEAR_ON = 2)，清掉会遮挡地图的充放电/行程/弹窗状态
+        self.ds.set_value("powerGear", 2)
+        if hasattr(self, "cb_power") and self.cb_power.currentIndex() != 0:
+            self.cb_power.blockSignals(True)
+            self.cb_power.setCurrentIndex(0)
+            self.cb_power.blockSignals(False)
+        self.ds.set_value("chargeNeedDisplay", 0)
+        self.ds.set_value("dischargeNeedDisplay", 0)
+        self.ds.set_value("journeyInterfaceDisplay", 0)
+        self.ds.set_value("commonWarningInfoId", 0)
+        self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+        self.ds.set_value("trackModeNeedDisplay", 0)
+
+        # 确保右侧切到导航菜单页 (rootFirstLevelMenuIndex = 1)
+        if hasattr(self, "cb_right_card"):
+            if self.cb_right_card.currentIndex() != 1:
+                self.cb_right_card.setCurrentIndex(1)
+            else:
+                self.rightCardChanged.emit(1)
+
+        if not from_combo and hasattr(self, "cb_navi_mode") and mode in self._navi_vals:
+            self.cb_navi_mode.blockSignals(True)
+            self.cb_navi_mode.setCurrentIndex(self._navi_vals.index(mode))
+            self.cb_navi_mode.blockSignals(False)
+
+        if mode == 2:
+            # 简易导航默认带一条清晰引导数据，方便直接看到完整卡片；可点“测简易导航无引导态”看提示卡兜底
+            if self.ds.get_value("turnIconId", 0) == 0 and not self.ds.get_value("nextRoadName", ""):
+                self._test_simple_navi_guided(switch_mode=False)
+        elif mode == 4:
+            self.clusterPropChanged.emit("xinxi", 1)
+
+        self.ds.set_value("naviType", int(mode))
+        self.clusterPropChanged.emit("navimod", int(mode))
+
+    def _test_simple_navi_empty(self):
+        self.cb_turn_icon.blockSignals(True)
+        self.cb_turn_icon.setCurrentIndex(len(self._turn_icons) - 1)  # 无转向 (0)
+        self.cb_turn_icon.blockSignals(False)
+        self.sp_nav_dis.blockSignals(True)
+        self.sp_nav_dis.setValue(0)
+        self.sp_nav_dis.blockSignals(False)
+        self.ed_road.blockSignals(True)
+        self.ed_road.setText("")
+        self.ed_road.blockSignals(False)
+        self.ds.set_value("turnIconId", 0)
+        self.ds.set_value("nextRoadDisAuto", 0)
+        self.ds.set_value("nextRoadName", "")
+        self.ds.set_value("naviState", 0)
+        self.apply_navi_preview(2)
+
+    def _test_simple_navi_guided(self, switch_mode: bool = True):
+        self.cb_turn_icon.blockSignals(True)
+        self.cb_turn_icon.setCurrentIndex(0)  # 右转 (2)
+        self.cb_turn_icon.blockSignals(False)
+        self.sp_nav_dis.blockSignals(True)
+        self.sp_nav_dis.setValue(360)
+        self.sp_nav_dis.blockSignals(False)
+        self.ed_road.blockSignals(True)
+        self.ed_road.setText("深南大道")
+        self.ed_road.blockSignals(False)
+        self.ds.set_value("turnIconId", 2)
+        self.ds.set_value("nextRoadDisAuto", 360)
+        self.ds.set_value("nextRoadName", "深南大道")
+        self.ds.set_value("naviState", 1)
+        if switch_mode:
+            self.apply_navi_preview(2)

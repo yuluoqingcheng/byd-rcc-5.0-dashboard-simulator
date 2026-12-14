@@ -70,7 +70,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v1.6"
+APP_VERSION = "v1.7"
 
 
 def get_app_data_dir() -> str:
@@ -2038,13 +2038,192 @@ Rectangle {
             }
         }
 
-        // 底层流媒体电子后视镜仿真画面（当网页开启电子后视镜挖孔时透出此层）
+        // 底层高德风格仿真矢量导航地图（全屏地图 / 小屏地图通过真实 OpacityMask 挖孔直接透出此层，昼夜自动联动）
+        Canvas {
+            id: simNaviMapUnderlay
+            anchors.fill: parent
+            z: -2
+            visible: simViewport.targetSource !== ""
+            property bool isLightMap: (typeof DataSource !== "undefined" && DataSource.dayNightMode === 1)
+            onIsLightMapChanged: requestPaint()
+            Component.onCompleted: requestPaint()
+
+            onPaint: {
+                var ctx = getContext("2d");
+                var light = isLightMap;
+                ctx.clearRect(0, 0, width, height);
+
+                function drawPark(cx, cy, rx, ry, rot) {
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.rotate(rot);
+                    ctx.scale(rx, ry);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 1, 0, Math.PI * 2, false);
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                function drawPillRect(x, y, w, h, r) {
+                    ctx.beginPath();
+                    ctx.moveTo(x + r, y);
+                    ctx.lineTo(x + w - r, y);
+                    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+                    ctx.lineTo(x + w, y + h - r);
+                    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                    ctx.lineTo(x + r, y + h);
+                    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+                    ctx.lineTo(x, y + r);
+                    ctx.quadraticCurveTo(x, y, x + r, y);
+                    ctx.closePath();
+                }
+
+                // 1. 地图底色
+                ctx.fillStyle = light ? "#eef2f6" : "#111a28";
+                ctx.fillRect(0, 0, width, height);
+
+                // 2. 城市街区地块
+                ctx.fillStyle = light ? "#e3e9f0" : "#162234";
+                var blocks = [
+                    [60, 50, 260, 170], [360, 70, 240, 140], [650, 40, 220, 160],
+                    [1040, 60, 230, 150], [1340, 50, 210, 140], [1610, 70, 240, 150],
+                    [90, 290, 230, 190], [380, 260, 210, 180], [660, 280, 200, 160],
+                    [1050, 270, 220, 170], [1360, 260, 190, 180], [1640, 270, 220, 170],
+                    [120, 530, 260, 150], [430, 500, 240, 170], [720, 510, 180, 160],
+                    [1060, 510, 210, 160], [1350, 500, 220, 170], [1650, 500, 220, 160]
+                ];
+                for (var bi = 0; bi < blocks.length; bi++) {
+                    var b = blocks[bi];
+                    ctx.fillRect(b[0], b[1], b[2], b[3]);
+                }
+
+                // 3. 绿化公园
+                ctx.fillStyle = light ? "#ccebd4" : "#13312b";
+                drawPark(480, 360, 130, 82, -0.2);
+                drawPark(1210, 165, 110, 68, 0.15);
+                drawPark(1770, 385, 125, 85, -0.15);
+
+                // 4. 河道 / 港湾水域
+                ctx.strokeStyle = light ? "#a8d8fa" : "#123252";
+                ctx.lineWidth = 48;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.moveTo(-40, 610);
+                ctx.bezierCurveTo(320, 540, 560, 660, 840, 595);
+                ctx.bezierCurveTo(1160, 520, 1480, 670, 1960, 575);
+                ctx.stroke();
+
+                // 5. 次干道网格
+                ctx.strokeStyle = light ? "#ffffff" : "#223249";
+                ctx.lineWidth = 7;
+                for (var gx = 120; gx < 1920; gx += 190) {
+                    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx - 35, 720); ctx.stroke();
+                }
+                for (var gy = 110; gy < 720; gy += 155) {
+                    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(1920, gy + 18); ctx.stroke();
+                }
+
+                // 6. 城市主干道 & 高架快速路（描边 + 亮心）
+                function drawArterial(pts, w, borderCol, fillCol) {
+                    ctx.lineJoin = "round";
+                    ctx.lineCap = "round";
+                    ctx.beginPath();
+                    ctx.moveTo(pts[0][0], pts[0][1]);
+                    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+                    ctx.strokeStyle = borderCol; ctx.lineWidth = w + 4; ctx.stroke();
+                    ctx.strokeStyle = fillCol; ctx.lineWidth = w; ctx.stroke();
+                }
+                var hwyBorder = light ? "#e2b25c" : "#3a4d68";
+                var hwyFill   = light ? "#fde29c" : "#2a3c55";
+                drawArterial([[0, 210], [640, 245], [1260, 218], [1920, 252]], 15, hwyBorder, hwyFill);
+                drawArterial([[0, 465], [580, 440], [1320, 472], [1920, 442]], 13, hwyBorder, hwyFill);
+                drawArterial([[960, 720], [956, 470], [975, 240], [942, 0]], 16, hwyBorder, hwyFill);
+                drawArterial([[1605, 720], [1612, 465], [1586, 235], [1632, 0]], 14, hwyBorder, hwyFill);
+
+                // 7. 导航蓝色规划路线 + 白色方向箭头（同时覆盖中央全屏区与右侧小屏地图区）
+                function drawGuidedRoute(pts, carX, carY, w) {
+                    ctx.save();
+                    ctx.lineJoin = "round";
+                    ctx.lineCap = "round";
+                    ctx.beginPath();
+                    ctx.moveTo(pts[0][0], pts[0][1]);
+                    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+                    ctx.strokeStyle = light ? "rgba(14, 165, 233, 0.28)" : "rgba(56, 189, 248, 0.34)";
+                    ctx.lineWidth = w + 12; ctx.stroke();
+                    ctx.strokeStyle = light ? "#0369a1" : "#0284c7";
+                    ctx.lineWidth = w + 3; ctx.stroke();
+                    ctx.strokeStyle = light ? "#10b981" : "#22d3ee";
+                    ctx.lineWidth = w - 2; ctx.stroke();
+
+                    ctx.strokeStyle = "#ffffff";
+                    ctx.lineWidth = 2.4;
+                    for (var k = 1; k < pts.length - 1; k++) {
+                        var ax = (pts[k][0] + pts[k + 1][0]) * 0.5;
+                        var ay = (pts[k][1] + pts[k + 1][1]) * 0.5;
+                        ctx.beginPath();
+                        ctx.moveTo(ax - 6, ay + 5); ctx.lineTo(ax, ay - 4); ctx.lineTo(ax + 6, ay + 5);
+                        ctx.stroke();
+                    }
+
+                    ctx.fillStyle = light ? "rgba(37, 99, 235, 0.20)" : "rgba(56, 189, 248, 0.25)";
+                    ctx.beginPath(); ctx.arc(carX, carY, 28, 0, Math.PI * 2, false); ctx.fill();
+                    ctx.fillStyle = "#ffffff";
+                    ctx.beginPath();
+                    ctx.moveTo(carX, carY - 20);
+                    ctx.lineTo(carX + 15, carY + 14);
+                    ctx.lineTo(carX, carY + 7);
+                    ctx.lineTo(carX - 15, carY + 14);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.fillStyle = "#2563eb";
+                    ctx.beginPath();
+                    ctx.moveTo(carX, carY - 15);
+                    ctx.lineTo(carX + 11, carY + 10);
+                    ctx.lineTo(carX, carY + 5);
+                    ctx.lineTo(carX - 11, carY + 10);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                drawGuidedRoute([[960, 700], [958, 520], [966, 355], [975, 225], [1085, 195], [1160, 70]], 960, 515, 15);
+                drawGuidedRoute([[1612, 690], [1614, 505], [1602, 355], [1586, 232], [1720, 210], [1765, 90]], 1614, 505, 13);
+
+                // 8. 路名 & POI 标签
+                function drawTag(x, y, txt, pill) {
+                    ctx.save();
+                    ctx.font = "bold 18px sans-serif";
+                    var tw = ctx.measureText(txt).width;
+                    if (pill) {
+                        ctx.fillStyle = light ? "rgba(255,255,255,0.88)" : "rgba(15,23,42,0.84)";
+                        ctx.strokeStyle = light ? "rgba(100,116,139,0.35)" : "rgba(96,165,250,0.45)";
+                        ctx.lineWidth = 1.2;
+                        drawPillRect(x - tw / 2 - 10, y - 14, tw + 20, 28, 7);
+                        ctx.fill(); ctx.stroke();
+                    }
+                    ctx.fillStyle = light ? "#1e293b" : "#cbd5e1";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(txt, x, y);
+                    ctx.restore();
+                }
+                drawTag(815, 228, "深南大道", true);
+                drawTag(1110, 456, "滨海大道", true);
+                drawTag(1465, 215, "深南大道", true);
+                drawTag(1760, 385, "深圳湾公园", false);
+                drawTag(1500, 466, "科苑南路", true);
+                drawTag(480, 360, "人才公园", false);
+            }
+        }
+
+        // 底层流媒体电子后视镜仿真画面（仅在电子后视镜挖孔实际激活时显示，不遮挡底层仿真地图）
         Item {
             id: simMirrorUnderlay
             anchors.fill: parent
             visible: simViewport.targetSource !== ""
             z: -1
             Rectangle {
+                visible: clusterLoader.item && clusterLoader.item.leftMirrorHoleVisible === true
                 x: clusterLoader.item && clusterLoader.item.leftMirrorHoleX !== undefined ? clusterLoader.item.leftMirrorHoleX : 36
                 y: clusterLoader.item && clusterLoader.item.leftMirrorHoleY !== undefined ? clusterLoader.item.leftMirrorHoleY : 167
                 width: clusterLoader.item && clusterLoader.item.leftMirrorHoleWidth !== undefined ? clusterLoader.item.leftMirrorHoleWidth : 650
@@ -2062,6 +2241,7 @@ Rectangle {
                 }
             }
             Rectangle {
+                visible: clusterLoader.item && clusterLoader.item.rightMirrorHoleVisible === true
                 x: clusterLoader.item && clusterLoader.item.rightMirrorHoleX !== undefined ? clusterLoader.item.rightMirrorHoleX : 1234
                 y: clusterLoader.item && clusterLoader.item.rightMirrorHoleY !== undefined ? clusterLoader.item.rightMirrorHoleY : 167
                 width: clusterLoader.item && clusterLoader.item.rightMirrorHoleWidth !== undefined ? clusterLoader.item.rightMirrorHoleWidth : 650
