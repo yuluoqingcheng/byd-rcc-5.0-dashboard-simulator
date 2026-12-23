@@ -106,12 +106,16 @@ class ControlPanel(QWidget):
     rightCardChanged = Signal(int)
     clusterPropChanged = Signal(str, object)
     wsBroadcastRequested = Signal(str)
+    builtinSrCamChanged = Signal(int)
+    srForceCutoutChanged = Signal(bool)
 
-    def __init__(self, ds, save_settings, parent=None, sr_sim=None):
+    def __init__(self, ds, save_settings, parent=None, sr_sim=None, sr_proj_sim=None, adas_ds=None):
         super().__init__(parent)
         self.ds = ds
         self.save_settings = save_settings
         self.sr_sim = sr_sim
+        self.sr_proj_sim = sr_proj_sim
+        self.adas_ds = adas_ds
         self.setStyleSheet(DARK_STYLE)
 
         self._sim_tick = 0
@@ -756,6 +760,73 @@ class ControlPanel(QWidget):
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
+        # -1. 天神之眼 SR 投屏握手 (0x6D00/0x6D01) & RCC 内置天神 SR 预览工作台
+        g_proj = QGroupBox("👁️ 天神之眼 SR 投屏 (0x6D00/0x6D01) & RCC 内置天神预览")
+        pl = QGridLayout(g_proj)
+        pl.setSpacing(5)
+
+        btn_mode_lane = QPushButton("🛣️ 5.1三车道(Scene 0)")
+        btn_mode_proj = QPushButton("👁️ 天神SR投屏(Scene 0)")
+        btn_mode_builtin = QPushButton("🌌 RCC内置SR(Scene 1)")
+        btn_mode_lane.clicked.connect(lambda: self._switch_sr_workbench_mode(0))
+        btn_mode_proj.clicked.connect(lambda: self._switch_sr_workbench_mode(1))
+        btn_mode_builtin.clicked.connect(lambda: self._switch_sr_workbench_mode(2))
+        pl.addWidget(btn_mode_lane, 0, 0)
+        pl.addWidget(btn_mode_proj, 0, 1)
+        pl.addWidget(btn_mode_builtin, 0, 2)
+
+        self.chk_sr_proj_cfg = QCheckBox("开启 cluster_config.json (adas_sr_projection=true)")
+        self.chk_sr_proj_cfg.setToolTip("模拟 v27 libBydDataSourceForDi51Qt.so 读取 /cluster/cluster_config.json 开启投屏")
+        self.chk_sr_proj_cfg.toggled.connect(self._on_sr_proj_cfg_toggled)
+        pl.addWidget(self.chk_sr_proj_cfg, 1, 0, 1, 3)
+
+        self.chk_sr_proj_auto = QCheckBox("自动握手回复 0x6D01 就绪")
+        self.chk_sr_proj_auto.setChecked(True)
+        self.chk_sr_proj_auto.toggled.connect(lambda c: self.sr_proj_sim.set_auto_ready(c) if self.sr_proj_sim else None)
+        self.chk_sr_force_cutout = QCheckBox("强制透视底层 SR 预览")
+        self.chk_sr_force_cutout.setToolTip("未修改 RCC 时也可临时透明化壁纸与三车道，提前预览 1920×720 底层天神 SR 效果")
+        self.chk_sr_force_cutout.toggled.connect(lambda c: self.srForceCutoutChanged.emit(bool(c)))
+        pl.addWidget(self.chk_sr_proj_auto, 2, 0, 1, 2)
+        pl.addWidget(self.chk_sr_force_cutout, 2, 2, 1, 1)
+
+        btn_proj_rdy = QPushButton("🟢 发送就绪(0x6D01=1)")
+        btn_proj_stop = QPushButton("🔴 模拟停止/降级")
+        btn_proj_stale = QPushButton("🧪 旧Token防误切")
+        btn_proj_rdy.clicked.connect(lambda: self.sr_proj_sim.send_ready_now() if self.sr_proj_sim else None)
+        btn_proj_stop.clicked.connect(lambda: self.sr_proj_sim.send_stop_now() if self.sr_proj_sim else None)
+        btn_proj_stale.clicked.connect(lambda: self.sr_proj_sim.send_stale_token() if self.sr_proj_sim else None)
+        pl.addWidget(btn_proj_rdy, 3, 0)
+        pl.addWidget(btn_proj_stop, 3, 1)
+        pl.addWidget(btn_proj_stale, 3, 2)
+
+        self.lb_sr_proj_status = QLabel(
+            self.sr_proj_sim.summary_text() if self.sr_proj_sim else "投屏模拟器未初始化"
+        )
+        self.lb_sr_proj_status.setWordWrap(True)
+        self.lb_sr_proj_status.setStyleSheet(
+            "background:#0f172a; color:#7dd3fc; border:1px solid #1e3a5f; border-radius:4px; padding:4px 6px; font-size:11px;"
+        )
+        pl.addWidget(self.lb_sr_proj_status, 4, 0, 1, 3)
+        if self.sr_proj_sim is not None:
+            self.sr_proj_sim.stateChanged.connect(self._refresh_sr_proj_status)
+
+        # RCC 内置天神 SR (adasScene=1 / MainADAS_SR) 视角与规划线控制
+        self.cb_builtin_sr_cam = QComboBox()
+        self.cb_builtin_sr_cam.addItems([
+            "0 - 默认低速视角", "1 - 俯视视角", "2 - 标准行车视角", "3 - 高速远景视角",
+            "4 - 顶视图视角", "5 - 变道视角", "6 - 路口视角", "7 - P挡静止视角",
+        ])
+        self.cb_builtin_sr_cam.setCurrentIndex(2)
+        self.cb_builtin_sr_cam.currentIndexChanged.connect(lambda i: self.builtinSrCamChanged.emit(int(i)))
+        pl.addWidget(QLabel("内置SR视角:"), 5, 0)
+        pl.addWidget(self.cb_builtin_sr_cam, 5, 1)
+
+        chk_sr_plan = QCheckBox("内置SR领航轨迹")
+        chk_sr_plan.setChecked(True)
+        chk_sr_plan.toggled.connect(lambda c: self.adas_ds.set_planning_status(c) if self.adas_ds else None)
+        pl.addWidget(chk_sr_plan, 5, 2)
+        lay.addWidget(g_proj)
+
         # 0. SR 多车道与周围车流模拟工作台 (同时驱动 5.1 仿智驾与原厂高阶 SR 管线!)
         g_sr = QGroupBox("🛣️ SR 车道与周围车流模拟 (轿车/SUV/货车/大巴/摩托/锥桶)")
         srl = QGridLayout(g_sr)
@@ -783,7 +854,10 @@ class ControlPanel(QWidget):
         # 车道曲率与车道线颜色、盲区来车
         self._add_slider(
             srl, 3, "弯道曲率(左/右弯)", -25, 25, 0,
-            lambda v: self.sr_sim.set_curvature(v / 1000.0) if self.sr_sim else self.ds.set_value("laneRadius", v / 1000.0),
+            lambda v: (
+                self.sr_sim.set_curvature(v / 1000.0) if self.sr_sim else self.ds.set_value("laneRadius", v / 1000.0),
+                self.adas_ds.set_curvature(v / 1000.0) if self.adas_ds else None,
+            ),
         )
 
         cb_lane_clr = QComboBox()
@@ -908,11 +982,11 @@ class ControlPanel(QWidget):
         dl.addWidget(chk_radar, 2, 0, 1, 2)
         dl.addWidget(chk_blue, 2, 2, 1, 2)
 
-        cb_scene = QComboBox()
-        cb_scene.addItems(["0 - 5.1仿智驾管线 (支持壁纸/运镜/小蓝灯/雷达)", "1 - 原厂SR管线 (MainADAS_SR)"])
-        cb_scene.currentIndexChanged.connect(lambda i: self.ds.set_value("adasScene", 0 if i == 0 else 1))
+        self.cb_scene = QComboBox()
+        self.cb_scene.addItems(["0 - 5.1仿智驾管线 (支持壁纸/运镜/小蓝灯/雷达)", "1 - 原厂/内置天神SR管线 (MainADAS_SR)"])
+        self.cb_scene.currentIndexChanged.connect(lambda i: self.ds.set_value("adasScene", 0 if i == 0 else 1))
         dl.addWidget(QLabel("3D管线:"), 3, 0)
-        dl.addWidget(cb_scene, 3, 1, 1, 3)
+        dl.addWidget(self.cb_scene, 3, 1, 1, 3)
         lay.addWidget(g_3d)
 
         # 高阶红绿灯 (严格按 BYD 原生色值: 0=灭, 3=红灯, 2=黄灯, 4=绿灯!)
@@ -1740,3 +1814,59 @@ class ControlPanel(QWidget):
         self.ds.set_value("naviState", 1)
         if switch_mode:
             self.apply_navi_preview(2)
+
+    # =========================================================================
+    # 天神之眼 SR 投屏 (0x6D00/0x6D01) & RCC 内置天神 SR 预览联动
+    # =========================================================================
+    def _on_sr_proj_cfg_toggled(self, checked: bool):
+        if self.sr_proj_sim is not None:
+            self.sr_proj_sim.set_config_enabled(bool(checked))
+
+    def _refresh_sr_proj_status(self):
+        if self.sr_proj_sim is None:
+            return
+        if hasattr(self, "lb_sr_proj_status"):
+            self.lb_sr_proj_status.setText(self.sr_proj_sim.summary_text())
+        if hasattr(self, "chk_sr_proj_cfg") and self.chk_sr_proj_cfg.isChecked() != self.sr_proj_sim.config_enabled:
+            self.chk_sr_proj_cfg.blockSignals(True)
+            self.chk_sr_proj_cfg.setChecked(self.sr_proj_sim.config_enabled)
+            self.chk_sr_proj_cfg.blockSignals(False)
+
+    def _switch_sr_workbench_mode(self, mode: int):
+        """0=5.1默认三车道(Scene 0), 1=天神之眼SR投屏(Scene 0 + 0x6D00/0x6D01), 2=RCC内置天神SR(Scene 1)"""
+        if mode == 0:
+            if hasattr(self, "chk_sr_force_cutout") and self.chk_sr_force_cutout.isChecked():
+                self.chk_sr_force_cutout.setChecked(False)
+            if self.sr_proj_sim is not None:
+                self.sr_proj_sim.set_config_enabled(False)
+            self.ds.set_value("adasScene", 0)
+            if hasattr(self, "cb_scene"):
+                self.cb_scene.blockSignals(True)
+                self.cb_scene.setCurrentIndex(0)
+                self.cb_scene.blockSignals(False)
+        elif mode == 1:
+            self.ds.set_value("adasScene", 0)
+            if hasattr(self, "cb_scene"):
+                self.cb_scene.blockSignals(True)
+                self.cb_scene.setCurrentIndex(0)
+                self.cb_scene.blockSignals(False)
+            if self.sr_proj_sim is not None:
+                self.sr_proj_sim.set_config_enabled(True)
+                if self.sr_proj_sim.last_token == 0:
+                    # 若当前加载的 RCC 尚未适配 0x6D00 握手，自动开启强制透视预览方便直接看到底层天神 SR
+                    if hasattr(self, "chk_sr_force_cutout") and not self.chk_sr_force_cutout.isChecked():
+                        self.chk_sr_force_cutout.setChecked(True)
+                else:
+                    self.sr_proj_sim.send_ready_now()
+        elif mode == 2:
+            if hasattr(self, "chk_sr_force_cutout") and self.chk_sr_force_cutout.isChecked():
+                self.chk_sr_force_cutout.setChecked(False)
+            if self.sr_proj_sim is not None:
+                self.sr_proj_sim.set_config_enabled(False)
+            self.ds.set_value("adasScene", 1)
+            if hasattr(self, "cb_scene"):
+                self.cb_scene.blockSignals(True)
+                self.cb_scene.setCurrentIndex(1)
+                self.cb_scene.blockSignals(False)
+            if hasattr(self, "cb_builtin_sr_cam"):
+                self.builtinSrCamChanged.emit(int(self.cb_builtin_sr_cam.currentIndex()))

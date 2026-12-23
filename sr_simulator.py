@@ -458,8 +458,27 @@ class SrAdasDataSource(QObject):
         self._view_angle_setted = True
         self._view_angle_req = 2   # 2: 标准行车视角, 3: 高速远景视角
         self._enable_timeout = False
-        self._planning_pts = []
         self._planning_status = True
+        self._curvature = 0.0
+        self._planning_pts = self._build_planning_points(0.0)
+
+    @staticmethod
+    def _build_planning_points(curvature: float):
+        pts = []
+        for i in range(20):
+            y = 4.0 + i * 3.2
+            x = curvature * (y * y) * 0.5
+            pts.append(QPointF(x, y))
+        return pts
+
+    def set_curvature(self, curvature: float):
+        self._curvature = float(curvature)
+        self._planning_pts = self._build_planning_points(self._curvature)
+        self.changed.emit()
+
+    def set_planning_status(self, enabled: bool):
+        self._planning_status = bool(enabled)
+        self.changed.emit()
 
     @Property(bool, notify=changed)
     def dataRecieveTimeOut(self): return self._timeout
@@ -493,6 +512,145 @@ class SrAdasDataSource(QObject):
     @Slot()
     def startTimeOutTimer(self):
         pass
+
+
+# =============================================================================
+# 2.5 天神之眼 SR 投屏握手状态机模拟器 (严格对齐 v27 SO 0x6D00 ↔ 0x6D01 协议)
+# =============================================================================
+
+class SrProjectionSimulator(QObject):
+    """
+    模拟 libBydDataSourceForDi51Qt.so (v27) 的天神之眼 SR 投屏双向握手：
+      - 监听 QML 发来的 sendPluginMsgInt(0x6D00, pageToken * 2 + eligible)
+      - 当 config_enabled && auto_ready && eligible==1 时，延迟 180ms 回复
+        pluginMsgReceived(0x6D01, pageToken * 2 + 1) 表示 C010=1 / C019=0 就绪
+      - 支持手动触发就绪、显式停止/降级回退、发送旧 Token 迟到回执（验证防误切）
+    """
+    MSG_QML_PAGE_ELIGIBLE = 0x6D00
+    MSG_SO_READY_REPLY = 0x6D01
+
+    stateChanged = Signal()
+    logMessage = Signal(str)
+
+    def __init__(self, ds, parent=None):
+        super().__init__(parent)
+        self.ds = ds
+        self.config_enabled = False
+        self.auto_ready = True
+        self.force_preview = False
+
+        self.last_token = 0
+        self.last_eligible = 0
+        self.projection_ready = False
+        self.handshake_count = 0
+        self.last_event_text = "未收到 QML 0x6D00 上报（待适配或未切入智驾页）"
+
+        self._reply_timer = QTimer(self)
+        self._reply_timer.setSingleShot(True)
+        self._reply_timer.setInterval(180)
+        self._reply_timer.timeout.connect(self._on_auto_ready_timeout)
+
+    def set_config_enabled(self, enabled: bool):
+        self.config_enabled = bool(enabled)
+        self._reply_timer.stop()
+        if not self.config_enabled:
+            if self.projection_ready and self.last_token > 0:
+                self._emit_reply(self.last_token, False, "配置关闭，撤销投屏显示")
+            self.projection_ready = False
+            self.last_event_text = "cluster_config.json: adas_sr_projection=false（已关闭）"
+        else:
+            self.last_event_text = "cluster_config.json: adas_sr_projection=true（等待 0x6D00）"
+            if self.auto_ready and self.last_token > 0 and self.last_eligible == 1:
+                self._reply_timer.start()
+        self.stateChanged.emit()
+
+    def set_auto_ready(self, enabled: bool):
+        self.auto_ready = bool(enabled)
+        if self.config_enabled and self.auto_ready and self.last_token > 0 and self.last_eligible == 1 and not self.projection_ready:
+            self._reply_timer.start()
+        self.stateChanged.emit()
+
+    def set_force_preview(self, enabled: bool):
+        self.force_preview = bool(enabled)
+        self.stateChanged.emit()
+
+    @Slot(int, "QVariant")
+    def on_plugin_msg_sent(self, msg_id, value):
+        if int(msg_id) != self.MSG_QML_PAGE_ELIGIBLE:
+            return
+        try:
+            raw = int(value)
+        except Exception:
+            return
+        token = raw >> 1
+        eligible = raw & 1
+        self.last_token = token
+        self.last_eligible = eligible
+        self.handshake_count += 1
+        self._reply_timer.stop()
+
+        if not self.config_enabled:
+            self.projection_ready = False
+            self.last_event_text = f"收到 0x6D00(token={token}, eligible={eligible}) | 配置关闭不响应"
+            self.logMessage.emit(f"👁️ [SR投屏] {self.last_event_text}")
+            self.stateChanged.emit()
+            return
+
+        if eligible == 0:
+            self.projection_ready = False
+            self.last_event_text = f"收到 0x6D00(token={token}, eligible=0) → 撤销本轮资格，回退本地三车道"
+            self.logMessage.emit(f"👁️ [SR投屏] {self.last_event_text}")
+            self.stateChanged.emit()
+            return
+
+        # eligible == 1
+        self.projection_ready = False
+        if self.auto_ready:
+            self.last_event_text = f"收到 0x6D00(token={token}, eligible=1) → 请求 B010=1，等待 C010=1/C019=0..."
+            self.logMessage.emit(f"👁️ [SR投屏] {self.last_event_text}")
+            self._reply_timer.start()
+        else:
+            self.last_event_text = f"收到 0x6D00(token={token}, eligible=1) | 手动模式：等待点击【发送就绪】"
+            self.logMessage.emit(f"👁️ [SR投屏] {self.last_event_text}")
+        self.stateChanged.emit()
+
+    def _on_auto_ready_timeout(self):
+        if self.config_enabled and self.last_eligible == 1 and self.last_token > 0:
+            self._emit_reply(self.last_token, True, "自动就绪(C010=1/C019=0)")
+
+    def _emit_reply(self, token: int, ready: bool, reason: str):
+        payload = (int(token) * 2) + (1 if ready else 0)
+        self.projection_ready = bool(ready)
+        self.last_event_text = f"回复 0x6D01(token={token}, ready={1 if ready else 0}) · {reason}"
+        self.logMessage.emit(f"👁️ [SR投屏] {self.last_event_text}")
+        self.ds.emit_plugin_msg(self.MSG_SO_READY_REPLY, payload)
+        self.stateChanged.emit()
+
+    def send_ready_now(self):
+        self._reply_timer.stop()
+        if not self.config_enabled:
+            self.config_enabled = True
+        token = self.last_token if self.last_token > 0 else 1
+        self._emit_reply(token, True, "手动触发就绪(C010=1/C019=0)")
+
+    def send_stop_now(self):
+        self._reply_timer.stop()
+        token = self.last_token if self.last_token > 0 else 1
+        self._emit_reply(token, False, "显式停止/降级 → 恢复三车道")
+
+    def send_stale_token(self):
+        stale = max(1, (self.last_token - 1) if self.last_token > 1 else 999)
+        payload = stale * 2 + 1
+        self.last_event_text = f"测试旧 Token 迟到回执 0x6D01(token={stale}, ready=1)（当前={self.last_token}）"
+        self.logMessage.emit(f"🧪 [SR投屏] {self.last_event_text}")
+        self.ds.emit_plugin_msg(self.MSG_SO_READY_REPLY, payload)
+        self.stateChanged.emit()
+
+    def summary_text(self) -> str:
+        cfg = "🟢 开" if self.config_enabled else "⚪ 关"
+        rdy = "🟢 投屏就绪" if self.projection_ready else "🟡 本地三车道"
+        tok = str(self.last_token) if self.last_token > 0 else "--"
+        return f"配置:{cfg} | 状态:{rdy} | Token:{tok} (elig={self.last_eligible}) | 次数:{self.handshake_count}\n{self.last_event_text}"
 
 
 # =============================================================================

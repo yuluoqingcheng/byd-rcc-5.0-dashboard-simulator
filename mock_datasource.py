@@ -525,6 +525,7 @@ def build_mock_datasource_class(extra_rcc_root: str = ""):
     attrs = {
         "dataChanged": Signal(str, object),
         "pluginMsgReceived": Signal(int, "QVariant"),
+        "pluginMsgSent": Signal(int, "QVariant"),
     }
 
     for key in all_props:
@@ -539,29 +540,29 @@ def build_mock_datasource_class(extra_rcc_root: str = ""):
     @Slot(int, "QVariant")
     @Slot(int)
     def sendPluginMsg(self, msg_id, param=0):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), param)
 
     @Slot(int, int)
     @Slot(int)
     def sendPluginMsgInt(self, msg_id, param=0):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), int(param))
 
     @Slot(int)
     @Slot(int, "QVariant")
     def sendPluginMsgId(self, msg_id, param=0):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), param)
 
     @Slot(int, bool)
     def sendPluginMsgBool(self, msg_id, param=False):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), bool(param))
 
     @Slot(int, float)
     def sendPluginMsgReal(self, msg_id, param=0.0):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), float(param))
 
     @Slot(int, str)
     def sendPluginMsgString(self, msg_id, param=""):
-        pass
+        self.pluginMsgSent.emit(int(msg_id), str(param))
 
     @Slot(str, "QVariant")
     def setValue(self, key, val):

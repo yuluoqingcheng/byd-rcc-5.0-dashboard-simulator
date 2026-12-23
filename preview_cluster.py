@@ -67,10 +67,11 @@ from sr_simulator import (
     SrNewLineModel,
     SrAdasDataSource,
     SrTrafficSimulator,
+    SrProjectionSimulator,
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v1.8"
+APP_VERSION = "v1.9"
 
 
 def get_app_data_dir() -> str:
@@ -1390,6 +1391,10 @@ class ClusterPreviewWindow(QMainWindow):
         self.sr_line_model = SrNewLineModel(self)
         self.sr_target_item_list = build_sr_target_item_list()
         self.sr_sim = SrTrafficSimulator(self.ds, self.sr_render_model, self.sr_line_model, self)
+        self.sr_proj_sim = SrProjectionSimulator(self.ds, self)
+        self.ds.pluginMsgSent.connect(self.sr_proj_sim.on_plugin_msg_sent)
+        self.sr_proj_sim.logMessage.connect(lambda m: self._append_log(m, False))
+        self.sr_proj_sim.stateChanged.connect(self._sync_sr_projection_viewport)
         self.ui_bridge = SimUiBridge(self)
         self.ui_bridge.pickRccRequested.connect(self._choose_rcc_directory)
         self.ui_bridge.pickHtmlRequested.connect(lambda: self._choose_html_file(auto_open=False))
@@ -1847,13 +1852,18 @@ class ClusterPreviewWindow(QMainWindow):
 
         dock = QDockWidget("🎛️ 1:1 全车信号与菜单总控台", self)
         dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-        self.ctrl_panel = ControlPanel(self.ds, self.save_settings, self, sr_sim=self.sr_sim)
+        self.ctrl_panel = ControlPanel(
+            self.ds, self.save_settings, self,
+            sr_sim=self.sr_sim, sr_proj_sim=self.sr_proj_sim, adas_ds=self.adas_ds,
+        )
         self.ctrl_panel.reloadRequested.connect(self.reload_qml)
         self.ctrl_panel.componentChanged.connect(self.load_component)
         self.ctrl_panel.leftCardChanged.connect(self.set_left_card_index)
         self.ctrl_panel.rightCardChanged.connect(self.set_right_card_index)
         self.ctrl_panel.clusterPropChanged.connect(self.set_cluster_property)
         self.ctrl_panel.wsBroadcastRequested.connect(self._on_panel_ws_broadcast)
+        self.ctrl_panel.builtinSrCamChanged.connect(self.set_builtin_sr_cam_mode)
+        self.ctrl_panel.srForceCutoutChanged.connect(self.set_sr_force_cutout)
         dock.setWidget(self.ctrl_panel)
         dock.setMinimumWidth(430)
         dock.setMaximumWidth(490)
@@ -1938,6 +1948,7 @@ Rectangle {
     color: "#05070a"
     property string targetSource: ""
     property bool showGrid: false
+    property bool srProjectionUnderlayVisible: false
     property string currentRccPath: "尚未选择 RCC 目录"
     property string currentHtmlPath: "尚未选择（可选）"
     readonly property var clusterRoot: clusterLoader.item
@@ -2216,6 +2227,232 @@ Rectangle {
             }
         }
 
+        // 底层天神之眼 SR 投屏仿真渲染层（com.byd.sr / ADS_VIEW 1920×720 动态底图，昼夜/车速/弯道自动联动）
+        Canvas {
+            id: simSrProjectionUnderlay
+            anchors.fill: parent
+            z: -1.5
+            property bool isNaviMapActive: (typeof DataSource !== "undefined" && (DataSource.naviType === 3 || DataSource.naviType === 4) &&
+                                            typeof SaveSettings !== "undefined" && SaveSettings.rootFirstLevelMenuIndex === 1)
+            visible: simViewport.targetSource !== "" && simViewport.srProjectionUnderlayVisible && !isNaviMapActive
+            property bool isLightSr: (typeof DataSource !== "undefined" && DataSource.dayNightMode === 1)
+            property real animOffset: 0.0
+
+            onIsLightSrChanged: requestPaint()
+            onVisibleChanged: { if (visible) requestPaint(); }
+            Component.onCompleted: { if (visible) requestPaint(); }
+
+            Timer {
+                interval: 33
+                repeat: true
+                running: simSrProjectionUnderlay.visible
+                onTriggered: {
+                    var spd = (typeof DataSource !== "undefined" && DataSource.speed !== undefined) ? Number(DataSource.speed) : 68;
+                    if (!isFinite(spd) || spd < 0) spd = 0;
+                    simSrProjectionUnderlay.animOffset = (simSrProjectionUnderlay.animOffset + Math.max(0.25, spd * 0.045)) % 1000.0;
+                    simSrProjectionUnderlay.requestPaint();
+                }
+            }
+
+            onPaint: {
+                var ctx = getContext("2d");
+                var W = width, H = height;
+                var light = isLightSr;
+                var curve = (typeof DataSource !== "undefined" && DataSource.laneRadius !== undefined) ? Number(DataSource.laneRadius) : 0.0;
+                if (!isFinite(curve)) curve = 0.0;
+                var off = animOffset;
+                ctx.clearRect(0, 0, W, H);
+
+                // 1. 天空与远景地平线渐变（白天云雾蓝灰 / 夜晚深邃靛青）
+                var skyG = ctx.createLinearGradient(0, 0, 0, H);
+                if (light) {
+                    skyG.addColorStop(0.00, "#b8d0e8");
+                    skyG.addColorStop(0.32, "#dce8f4");
+                    skyG.addColorStop(0.42, "#cfdbe8");
+                    skyG.addColorStop(1.00, "#aebece");
+                } else {
+                    skyG.addColorStop(0.00, "#07101f");
+                    skyG.addColorStop(0.32, "#0d1b30");
+                    skyG.addColorStop(0.42, "#11223a");
+                    skyG.addColorStop(1.00, "#0a1322");
+                }
+                ctx.fillStyle = skyG;
+                ctx.fillRect(0, 0, W, H);
+
+                // 透视投影辅助：z in [0(近端底边) .. 1(远端地平线)]
+                var horizonY = 232.0;
+                var bottomY = 720.0;
+                var cxBase = 960.0;
+                function projX(laneUnits, z) {
+                    var persp = Math.pow(1.0 - z, 1.55);
+                    var curveShift = curve * 6800.0 * z * z;
+                    return cxBase + curveShift + laneUnits * (255.0 * persp + 18.0);
+                }
+                function projY(z) {
+                    return bottomY - (bottomY - horizonY) * (1.0 - Math.pow(1.0 - z, 1.45));
+                }
+
+                // 2. 五车道宽幅路面本体 + 两侧路肩
+                ctx.beginPath();
+                ctx.moveTo(projX(-2.5, 0.0), projY(0.0));
+                for (var s = 1; s <= 24; s++) {
+                    var zs = s / 24.0;
+                    ctx.lineTo(projX(-2.5, zs), projY(zs));
+                }
+                for (var s2 = 24; s2 >= 0; s2--) {
+                    var zs2 = s2 / 24.0;
+                    ctx.lineTo(projX(2.5, zs2), projY(zs2));
+                }
+                ctx.closePath();
+                var roadG = ctx.createLinearGradient(0, horizonY, 0, bottomY);
+                if (light) {
+                    roadG.addColorStop(0.0, "rgba(216, 228, 240, 0.35)");
+                    roadG.addColorStop(0.25, "#c5d2df");
+                    roadG.addColorStop(1.0, "#99a9bc");
+                } else {
+                    roadG.addColorStop(0.0, "rgba(18, 34, 58, 0.25)");
+                    roadG.addColorStop(0.25, "#15243b");
+                    roadG.addColorStop(1.0, "#0f1a2d");
+                }
+                ctx.fillStyle = roadG;
+                ctx.fill();
+
+                // 3. 动态循环斑马线（展现天神之眼 SR 完整道路语义）
+                var zebraZ = 0.88 - ((off * 0.0085) % 0.88);
+                if (zebraZ > 0.08 && zebraZ < 0.82) {
+                    var z0 = zebraZ;
+                    var z1 = Math.min(0.92, zebraZ + 0.055);
+                    var alphaZ = Math.min(1.0, (0.85 - zebraZ) * 2.5) * (light ? 0.65 : 0.45);
+                    ctx.fillStyle = light ? ("rgba(255,255,255," + alphaZ.toFixed(2) + ")") : ("rgba(198,224,255," + alphaZ.toFixed(2) + ")");
+                    for (var zb = -2.1; zb <= 1.9; zb += 0.36) {
+                        ctx.beginPath();
+                        ctx.moveTo(projX(zb, z0), projY(z0));
+                        ctx.lineTo(projX(zb + 0.20, z0), projY(z0));
+                        ctx.lineTo(projX(zb + 0.20, z1), projY(z1));
+                        ctx.lineTo(projX(zb, z1), projY(z1));
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                }
+
+                // 4. 车道线（外侧实线 + 内侧流动虚线）
+                function drawSolidLane(laneU, col, wNear) {
+                    ctx.beginPath();
+                    ctx.moveTo(projX(laneU, 0.0), projY(0.0));
+                    for (var i = 1; i <= 24; i++) {
+                        var zi = i / 24.0;
+                        ctx.lineTo(projX(laneU, zi), projY(zi));
+                    }
+                    ctx.strokeStyle = col;
+                    ctx.lineWidth = wNear;
+                    ctx.stroke();
+                }
+                drawSolidLane(-2.25, light ? "rgba(255,255,255,0.72)" : "rgba(148,184,224,0.45)", 3.0);
+                drawSolidLane(2.25, light ? "rgba(255,255,255,0.72)" : "rgba(148,184,224,0.45)", 3.0);
+
+                var dashLanes = [-1.5, -0.5, 0.5, 1.5];
+                for (var dl = 0; dl < dashLanes.length; dl++) {
+                    var lu = dashLanes[dl];
+                    var isCenterPair = (Math.abs(lu) < 1.0);
+                    for (var d = 0; d < 10; d++) {
+                        var zd0 = ((d * 0.11 - (off * 0.0085)) % 1.0 + 1.0) % 1.0;
+                        var zd1 = Math.min(0.96, zd0 + 0.048);
+                        if (zd0 > 0.90) continue;
+                        var fade = Math.max(0.0, 1.0 - zd0 * 1.08);
+                        ctx.beginPath();
+                        ctx.moveTo(projX(lu, zd0), projY(zd0));
+                        ctx.lineTo(projX(lu, zd1), projY(zd1));
+                        ctx.strokeStyle = isCenterPair
+                            ? (light ? ("rgba(37, 130, 246," + (0.80 * fade).toFixed(2) + ")") : ("rgba(56, 189, 248," + (0.85 * fade).toFixed(2) + ")"))
+                            : (light ? ("rgba(255, 255, 255," + (0.78 * fade).toFixed(2) + ")") : ("rgba(186, 214, 248," + (0.52 * fade).toFixed(2) + ")"));
+                        ctx.lineWidth = (isCenterPair ? 4.2 : 3.2) * (1.0 - zd0 * 0.65);
+                        ctx.stroke();
+                    }
+                }
+
+                // 5. NOA / LCC 智驾蓝色规划引导光带（自车前方延伸至远方）
+                ctx.beginPath();
+                ctx.moveTo(projX(-0.26, 0.18), projY(0.18));
+                for (var p = 1; p <= 20; p++) {
+                    var zp = 0.18 + (p / 20.0) * 0.64;
+                    ctx.lineTo(projX(-0.26, zp), projY(zp));
+                }
+                for (var p2 = 20; p2 >= 0; p2--) {
+                    var zp2 = 0.18 + (p2 / 20.0) * 0.64;
+                    ctx.lineTo(projX(0.26, zp2), projY(zp2));
+                }
+                ctx.closePath();
+                var pathG = ctx.createLinearGradient(0, projY(0.82), 0, projY(0.18));
+                pathG.addColorStop(0.0, "rgba(37, 130, 246, 0.02)");
+                pathG.addColorStop(0.45, light ? "rgba(37, 130, 246, 0.34)" : "rgba(56, 189, 248, 0.38)");
+                pathG.addColorStop(1.0, light ? "rgba(14, 165, 233, 0.62)" : "rgba(34, 211, 238, 0.68)");
+                ctx.fillStyle = pathG;
+                ctx.fill();
+
+                // 6. 周围目标车辆（前车 + 左/右车道车流 + 路侧锥桶）
+                function drawTargetVehicle(laneU, zPos, isTruck, colFill, colTop) {
+                    if (zPos < 0.08 || zPos > 0.86) return;
+                    var sc = Math.pow(1.0 - zPos, 1.35);
+                    var vx = projX(laneU, zPos);
+                    var vy = projY(zPos);
+                    var bw = (isTruck ? 128 : 108) * sc;
+                    var bh = (isTruck ? 92 : 52) * sc;
+                    ctx.save();
+                    // 车底阴影
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+                    ctx.fillRect(vx - bw * 0.52, vy - bh * 0.12, bw * 1.04, bh * 0.22);
+                    // 车身主块
+                    ctx.fillStyle = colFill;
+                    ctx.fillRect(vx - bw * 0.48, vy - bh, bw * 0.96, bh);
+                    // 车顶高光
+                    ctx.fillStyle = colTop;
+                    ctx.fillRect(vx - bw * 0.38, vy - bh * 1.18, bw * 0.76, bh * 0.30);
+                    // 尾灯
+                    ctx.fillStyle = "#ef4444";
+                    ctx.fillRect(vx - bw * 0.44, vy - bh * 0.42, bw * 0.16, Math.max(2.5, bh * 0.16));
+                    ctx.fillRect(vx + bw * 0.28, vy - bh * 0.42, bw * 0.16, Math.max(2.5, bh * 0.16));
+                    ctx.restore();
+                }
+
+                var zLeft = ((0.62 - off * 0.0028) % 0.72 + 0.72) % 0.72 + 0.12;
+                var zRight = ((0.35 + off * 0.0022) % 0.72 + 0.72) % 0.72 + 0.14;
+                drawTargetVehicle(0.0, 0.56, false, light ? "#3b82f6" : "#2563eb", light ? "#93c5fd" : "#60a5fa");
+                drawTargetVehicle(-1.0, zLeft, true, light ? "#64748b" : "#475569", light ? "#cbd5e1" : "#94a3b8");
+                drawTargetVehicle(1.0, zRight, false, light ? "#e2e8f0" : "#64748b", light ? "#ffffff" : "#cbd5e1");
+
+                // 7. 自车（含天神之眼冰蓝智驾光环）
+                var egoX = projX(0.0, 0.12);
+                var egoY = projY(0.12);
+                ctx.save();
+                var haloG = ctx.createRadialGradient(egoX, egoY - 12, 16, egoX, egoY - 12, 128);
+                haloG.addColorStop(0.0, "rgba(56, 189, 248, 0.42)");
+                haloG.addColorStop(0.65, "rgba(37, 99, 235, 0.18)");
+                haloG.addColorStop(1.0, "rgba(37, 99, 235, 0.0)");
+                ctx.fillStyle = haloG;
+                ctx.beginPath();
+                ctx.arc(egoX, egoY - 12, 128, 0, Math.PI * 2, false);
+                ctx.fill();
+
+                ctx.fillStyle = light ? "#f8fafc" : "#e2e8f0";
+                ctx.fillRect(egoX - 66, egoY - 78, 132, 68);
+                ctx.fillStyle = light ? "#1e293b" : "#0f172a";
+                ctx.fillRect(egoX - 50, egoY - 68, 100, 26);
+                ctx.fillStyle = "#ef4444";
+                ctx.fillRect(egoX - 62, egoY - 30, 124, 7);
+                ctx.fillStyle = "#38bdf8";
+                ctx.fillRect(egoX - 58, egoY - 82, 116, 4);
+                ctx.restore();
+
+                // 8. 底部轻提示水印（避开顶栏/底栏，清晰标识底层投屏画面已透出）
+                ctx.save();
+                ctx.font = "600 15px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillStyle = light ? "rgba(30, 64, 175, 0.65)" : "rgba(125, 211, 252, 0.72)";
+                ctx.fillText("👁️ 天神之眼 SR 底层投屏预览 (com.byd.sr / ADS_VIEW · 1920×720)", 960, 212);
+                ctx.restore();
+            }
+        }
+
         // 底层流媒体电子后视镜仿真画面（仅在电子后视镜挖孔实际激活时显示，不遮挡底层仿真地图）
         Item {
             id: simMirrorUnderlay
@@ -2382,6 +2619,57 @@ Rectangle {
                 if "RightMenu" in pname:
                     child.setProperty("internalIndex", int(menu_idx))
                     return
+
+    def _sync_sr_projection_viewport(self):
+        vp = self.quick_view.rootObject() if hasattr(self, "quick_view") else None
+        if vp is not None:
+            show_underlay = bool(self.sr_proj_sim.projection_ready or self.sr_proj_sim.force_preview)
+            vp.setProperty("srProjectionUnderlayVisible", show_underlay)
+        if self.sr_proj_sim.force_preview:
+            self._apply_force_cutout_to_loaded_cluster(True)
+
+    @Slot(bool)
+    def set_sr_force_cutout(self, enabled):
+        self.sr_proj_sim.set_force_preview(bool(enabled))
+        self._apply_force_cutout_to_loaded_cluster(bool(enabled))
+        self._sync_sr_projection_viewport()
+        self._append_log(
+            "👁️ 已开启【强制透视预览天神 SR 底层】（不改 RCC 临时透明化壁纸与三车道）"
+            if enabled else
+            "👁️ 已关闭强制透视预览，恢复由 RCC 自身控制背景与三车道",
+            False,
+        )
+
+    def _apply_force_cutout_to_loaded_cluster(self, enabled: bool):
+        root_obj = self._get_cluster_root()
+        if not root_obj:
+            return
+        target_opacity = 0.0 if enabled else 1.0
+        for child in root_obj.findChildren(QObject):
+            cname = child.metaObject().className()
+            # 临时隐藏壁纸底图 & 本地 2D ADAS 场景以便未修改 RCC 时预览底层天神 SR 投屏
+            if "MainADAS" in cname and "MainADAS_SR" not in cname:
+                child.setProperty("opacity", target_opacity)
+            elif child.property("currentBgSrc") is not None:
+                # SkyLineAnimation
+                child.setProperty("opacity", target_opacity)
+            elif "QQuickImage" in cname:
+                src = str(child.property("source") or "")
+                if any(k in src for k in ("driveMode", "wallpaper", "dy_bg_", "light_drive", "dark_drive", "maskday", "masknight")):
+                    child.setProperty("opacity", target_opacity)
+
+    @Slot(int)
+    def set_builtin_sr_cam_mode(self, cam_mode: int):
+        cam = int(cam_mode)
+        self.adas_ds.newViewAngleReq = cam
+        root_obj = self._get_cluster_root()
+        if root_obj:
+            for child in root_obj.findChildren(QObject):
+                if child.property("srAdasCamMode") is not None:
+                    child.setProperty("srAdasCamMode", cam)
+                elif child.property("cam_mode") is not None and child.property("skyLineLimit") is not None:
+                    child.setProperty("cam_mode", cam)
+        self._append_log(f"🌌 [RCC内置SR] 已切换内置天神 SR 视角 cam_mode = {cam}", False)
 
     def _toggle_grid(self, checked):
         self.show_grid = checked

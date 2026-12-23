@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v1.8)'
+        description: 'Release version tag (e.g. v1.9)'
         required: false
-        default: 'v1.8'
+        default: 'v1.9'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.8" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.9" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v1.8" ;;
+              *) VER="v1.9" ;;
             esac
           fi
 
@@ -121,10 +121,11 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新 (v1.8)
-            - **⚡ 开放电机最高转速模拟上限至 `18000 RPM`**：左侧滑块与油门踏板物理联动上限同步由 `12000 RPM` 提升至 `18000 RPM`（200 km/h 满速可直达 18000 RPM），方便测试左侧卡片 8 高转速动态扩量程（`0~12` → `0~18`）效果。
-            - **🗺️ 完整保留 v1.7 底层 1920×720 昼夜仿真矢量地图与一键地图切换**：支持 `🧭 简易导航` / `🗺️ 小屏地图` / `🌍 全屏地图`、`naviState` 切换与全屏右卡切换。
-            - **💧 完整保留 v1.6 水滴开机序列帧、v1.5 上下电分层动效与 v1.4 强制 EV (蓝) 仿真能力**。
+            ### 🆕 本次版本亮点更新 (v1.9)
+            - **👁️ 天神之眼 SR 投屏握手 (`0x6D00` ↔ `0x6D01`) 全协议仿真 + 1920×720 动态底层画面预览**：完整复刻 v27 数据源 SO 握手状态机（支持模拟 `cluster_config.json` 开关、自动/手动 `C010=1/C019=0` 就绪回复、显式停止降级回退、旧 Token 防误切测试、强制透视预览），底层内置昼夜/车速/弯道联动的 1920×720 天神之眼 SR 仿真道路画面（含斑马线、NOA 蓝带与动态车流）。
+            - **🌌 RCC 内置天神 SR (`adasScene=1` / `MainADAS_SR`) 专属预览工作台**：一键切换 `5.1三车道 / 天神SR投屏 / RCC内置天神SR` 三大模式，支持 `cam_mode (0~7)` 八种实车视角切换与实时弯道领航轨迹线联动，为后续开发 RCC 内置天神 SR 提供完善调试环境。
+            - **💎 适配左右菜单末位新增悬浮琉璃双环表盘**：左侧直达扩展至 10 张卡片（新增左卡 9 电机 18000+发动机 6000 双环表），右侧直达扩展至 5 张卡片（新增右卡 4 瞬时功率 -60~160kW+油耗双环表，右侧菜单翻页上限同步升级至 5）。
+            - **⚡ 完整保留 v1.8 18000 RPM 电机物理上限、v1.7 底层 1920×720 仿真矢量地图与 v1.6 水滴开机序列帧**。
 
             ### 📥 三端免安装客户端下载指引
             - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。
@@ -135,4 +136,4 @@ jobs:
             1. **📂 自定义选择 RCC 所在目录**：支持直接选择 `.rcc` 固件文件夹进行**纯内存安全直读预览（仅预览画面，不解包、不落地任何文件）**，同时支持开发者加载自有 QML 工程热重载。
             2. **🌐 自定义选择 Web 控制 HTML 页面**：内置 `HTTP :8699` + `WebSocket :8698` 双网关，支持任意第三方或自制仪表控制网页实时双向联动。
             3. **💾 WS 配置本地自动持久化**：网页调好的所有壁纸、开关、挖孔坐标、车型 ID 自动保存在本机，热重载与重启后 100% 自动恢复。
-            4. **🎛️ 1:1 实车全信号总控台**：内置 786+ 底层信号与 953+ 中文词典，支持全车常驻灯 + 43 路轮巡故障灯真实 6 槽位调度、左 9 卡 / 右 4 卡直达、像素标尺坐标拾取与 1920×720 原图截图。
+            4. **🎛️ 1:1 实车全信号总控台**：内置 786+ 底层信号与 953+ 中文词典，支持全车常驻灯 + 43 路轮巡故障灯真实 6 槽位调度、左 10 卡 / 右 5 卡直达、天神之眼 SR 投屏握手与内置 SR 预览、像素标尺坐标拾取与 1920×720 原图截图。
