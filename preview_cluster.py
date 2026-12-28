@@ -71,7 +71,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v2.0"
+APP_VERSION = "v2.1"
 
 
 def get_app_data_dir() -> str:
@@ -536,6 +536,86 @@ ZH_TRANSLATIONS = {
     "carInfo_remaining_discharge_time": "预计可放电时长",
     "planToUseCarTitle": "预约用车",
     "itacPower": "功率",
+    # 右侧 261 / 通讯异常 / 蓝牙电话弹窗文案
+    "warningInfoStr_0x234": "胎温异常，请检查轮胎",
+    "warningInfoStr_0x238": "动力电池电量过低，请及时充电",
+    "warningInfoStr_cumError": "通讯异常，请检查车辆系统",
+    "warningInfoStr_0x165": "距离下次保养还有 500 公里",
+    "warningInfoStr_0x166": "距离下次保养还有 7 天",
+    "warningInfoStr_0x167": "已到保养周期，请尽快前往保养",
+    "warningInfoStr_0x198": "EV 模式已到保养里程，请尽快保养",
+    "warningInfoStr_0x19A": "HEV 发动机已到保养里程，请尽快保养",
+    "warningInfoStr_0x228": "请定期前往服务店进行车辆保养",
+    "bt_inthecall_str": "正在呼叫...",
+    "bt_inActive_str": "通话中",
+    "bt_endcall_str": "通话结束",
+    "bt_answer_str": "接听",
+    "bt_hangup_str": "挂断",
+    "bt_redial_str": "重拨",
+    # 中央/左侧非 261 弹窗（纯文字 / 图文 / DMS / 序列帧 / 驾驶模式切换）
+    "none261InfoStr_0x1": "请立即接管方向盘",
+    "none261InfoStr_0x2": "前方碰撞预警，请注意车距",
+    "none261InfoStr_0x3": "AEB 自动紧急制动触发",
+    "none261InfoStr_0x4": "请轻扶方向盘",
+    "none261InfoStr_0x5": "智能领航已退出，请接管车辆",
+    "none261InfoStr_0x9": "请系好主驾驶安全带",
+    "none261InfoStr_0x2B": "检测到重度疲劳驾驶，请尽快停车休息",
+    "none261InfoStr_0x2C": "检测到疲劳驾驶，请注意休息",
+    "none261InfoStr_0x2D": "请专注前方路况，切勿分心",
+    "none261InfoStr_New_320": "请制动！",
+    "none261InfoStr_New_1001": "低速紧急制动中...",
+    "modeEco": "ECO",
+    "modeNormal": "NORMAL",
+    "modeSport": "SPORT",
+    "modeSnow": "雪地",
+    "modeSand": "沙地",
+    "modeMud": "泥地",
+    # 充电 / 超充 / 预约充电 / 外放电进阶文案
+    "carInfo_charging_fast": "极速充电中",
+    "carInfo_charging_super_fast": "双枪超级闪充中",
+    "carInfo_charging_interface_index_2": "充电连接中...",
+    "carInfo_charging_interface_index_3_0": "充电中",
+    "carInfo_charging_interface_index_3_1": "直流快充中",
+    "carInfo_charging_interface_index_4": "充电已完成",
+    "carInfo_charging_interface_index_5": "充电已暂停",
+    "carInfo_charging_interface_index_6": "预计开始充电时间",
+    "carInfo_charging_interface_index_7_2": "预约充电等待中",
+    "carInfo_charging_interface_index_7_3": "预约充电等待中",
+    "carInfo_charging_month": "月",
+    "carInfo_charging_day": "日",
+    "carInfo_car_use_time_day_1": "今日",
+    "carInfo_car_use_time_day_2": "明日",
+    "carInfo_charging_projected_countdown_display_1": "充电计划更新中",
+    "carInfo_charging_please_wait": "请稍候...",
+    "carInfo_charging_projected_countdown_display_tips_2": "已开启智能预约充电，到点将自动启动",
+    "carInfo_charging_projected_countdown_display_tips_3": "已开启智能预约充电，到点将自动启动",
+    "carInfo_charging_warm_tips_2_pure_lectricity": "电池温度偏低，正在智能预热中",
+    "carInfo_charging_warm_tips_2_hybrid": "电池温度偏低，正在智能预热中",
+    "carInfo_charging_warm_tips_3_pure_lectricity": "电池温度偏高，已开启冷却保护",
+    "carInfo_charging_warm_tips_3_hybrid": "电池温度偏高，已开启冷却保护",
+    "carInfo_charging_warm_tips_4": "充电桩功率受限，充电速度较慢",
+    "carInfo_charging_pause_warm_tips_1": "已通过 App / 中控暂停充电",
+    "carInfo_charging_pause_warm_tips_2": "电池温度异常，充电已自动暂停",
+    "carInfo_safety_power": "安全电量",
+    "carInfo_charging_power_unit0": "kW",
+    "carInfo_charging_power_unit1": "HP",
+    "carInfo_discharge_temperature_interface_index_1": "对外放电连接中...",
+    "carInfo_discharge_temperature_interface_index_2": "对外放电中",
+    "carInfo_discharge_temperature_interface_index_3": "对外放电已结束",
+    "carInfo_discharge_temperature_interface_index_4": "对外放电失败",
+    "carInfo_discharge_temperature_interface_index_5": "对外放电已暂停",
+    # 加速计时器文案
+    "acceleration_timelog_speed": "测试时速",
+    "acceleration_timelog_best": "历史最佳",
+    "acceleration_timelog_last": "上次记录",
+    "acceleration_timelog_current": "本次成绩",
+    "accelerationTip_0x1": "请在安全封闭路段测试，踩下油门自动开始计时",
+    "accelerationTip_0x2": "请先将车辆完全刹停至 0 km/h",
+    "accelerationTip_0x3": "请挂入 D 挡准备起步",
+    "accelerationTip_0x4": "电量偏低，动力输出受限",
+    "accelerationTip_0x5": "计时已中断，请重新开始",
+    "accelerationTip_0x6": "请切换至 SPORT 运动模式获取最佳成绩",
+    "accelerationTip_0x7": "弹射起步就绪，松开刹车即可出发",
 }
 
 
@@ -783,7 +863,7 @@ HTML_TO_QML_KEY_ALIASES = {
     "右后视镜挖孔高": "右后视镜挖孔高度",
 }
 
-TRANSIENT_WS_KEYS = {"左侧轮换"}
+TRANSIENT_WS_KEYS = {"左侧轮换", "instrument_sr"}
 
 
 def normalize_html_ws_payload(raw_obj: dict):
@@ -2248,7 +2328,10 @@ Rectangle {
             z: -1.5
             property bool isNaviMapActive: (typeof DataSource !== "undefined" && (DataSource.naviType === 3 || DataSource.naviType === 4) &&
                                             typeof SaveSettings !== "undefined" && SaveSettings.rootFirstLevelMenuIndex === 1)
-            visible: simViewport.targetSource !== "" && simViewport.srProjectionUnderlayVisible && !isNaviMapActive
+            visible: simViewport.targetSource !== "" &&
+                     (simViewport.srProjectionUnderlayVisible ||
+                      (clusterLoader.item && clusterLoader.item.wsInstrumentSrActive === true)) &&
+                     !isNaviMapActive
             property bool isLightSr: (typeof DataSource !== "undefined" && DataSource.dayNightMode === 1)
             property real animDist: 0.0
             property real pulsePhase: 0.0

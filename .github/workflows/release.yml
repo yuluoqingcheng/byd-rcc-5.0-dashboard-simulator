@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v2.0)'
+        description: 'Release version tag (e.g. v2.1)'
         required: false
-        default: 'v2.0'
+        default: 'v2.1'
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build Windows x64 Package
         shell: pwsh
         run: |
-          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v2.0" }
+          $ver = if ("${{ github.event.inputs.version }}" -ne "") { "${{ github.event.inputs.version }}" } elseif ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v2.1" }
           python build_app.py --arch x64 --version $ver
           Get-ChildItem release_packages
 
@@ -64,7 +64,7 @@ jobs:
           if [ -z "$VER" ]; then
             case "${{ github.ref_name }}" in
               v*) VER="${{ github.ref_name }}" ;;
-              *) VER="v2.0" ;;
+              *) VER="v2.1" ;;
             esac
           fi
 
@@ -121,10 +121,12 @@ jobs:
 
             无需配置 Python / Qt 环境，下载解压即可在电脑上 **1:1 还原 1920×720 实车仪表**，自由选择你自己的 **RCC 目录** 与 **Web 控制 HTML 页面**！
 
-            ### 🆕 本次版本亮点更新 (v2.0)
-            - **👁️ 底层天神之眼 SR 投屏全面升级为真 `QtQuick3D` 3D 道路感知引擎**：直接复用原厂精细 3D 自车模型（`Selfcar_SA5H / SA3H / HA3H` 等随车模实时切换，支持原厂车衣/四门/刹车灯/转向灯/小蓝灯与 `noaAperture` 呼吸蓝光环）、原厂带贴图领航锁定蓝车（`Car.qml`）、货车（`Truck.qml`）与反光锥桶（`Zhuitong.qml`），搭配 5 车道立体路面、立体路沿石、动态斑马线、弯道 3D NOA 蓝毯与远景深度雾，1:1 还原实车天神之眼视觉质感。
-            - **🤝 完整保留 v1.9 天神之眼 SR 投屏 `0x6D00` ↔ `0x6D01` 握手协议仿真与 RCC 内置天神 SR (`adasScene=1`) 调试台**。
-            - **💎 完整保留左 10 卡 / 右 5 卡悬浮琉璃双环表盘、18000 RPM 电机上限、1920×720 仿真矢量地图与水滴开机序列帧**。
+            ### 🆕 本次版本亮点更新 (v2.1)
+            - **🔔 全区域弹窗 100% 补齐（6 分页总控台）**：新增左侧 ACC/ICC 巡航车间时距 `1~4格` 强制重触发与 `📌 常驻锁定`、左侧极限续航 DMS 开关一键进退；补全右侧 261 低电量黄/红、胎压/胎温报警、通讯异常、蓝牙电话（右侧大卡 → 顶栏胶囊 + 重发）以及中央非 261 纯文字/图文/DMS/驾驶模式转盘/新版序列帧与全屏红边呼吸报警。
+            - **🚪 四门两盖 / 安全带 / 胎压胎温联动模拟**：新增 `四门全开 / 全车六开 / 机盖开 / 后备箱开 / 全部关闭` 一键预设与主副/二排安全带联动 `0x13F`（同步驱动 3D 车模开门动画），以及四轮低压黄警 / 爆胎红警 / 胎温过高模拟（联动 `0x13E / 0x234` 与左卡胎压）。
+            - **📡 远境 WS 通道 & 电子后视镜挖孔 & APA 2D 雷达波**：支持一键发送知途 W381 `{"instrument_sr":1}`（5秒心跳自动联动底层 3D 天神 SR 透传）与旧版 WS 红绿灯包；新增左右电子后视镜盲区挖孔切换与 APA 2D 前后泊车距离/多段雷达波模拟。
+            - **⚡ 独立「特种全屏」页签与全局单位/告警**：支持充电/双枪超级闪充/预约倒计时/暂停、VTOL 外放电阶段与功率、ITAC 赛道四轮/电机/电池温度与 G 值球自动绕圈、全屏加速计时器 0→100 km/h 弹射读秒冲刺、情景黑底模式、底栏低电/低油红条闪灯告警、左侧能耗/能量流 5 工况预设及中英文/计量单位切换。
+            - **👁️ 完整保留 v2.0 真 `QtQuick3D` 天神之眼 SR 投屏底层 3D 道路感知引擎与 `0x6D00/0x6D01` 握手调试台**。
 
             ### 📥 三端免安装客户端下载指引
             - **Windows 10 / 11 (64位)**：下载 `*-Windows-x64.zip`，解压后双击 `BYD-RCC-Simulator.exe` 运行。

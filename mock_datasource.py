@@ -195,6 +195,20 @@ DATA_DEFAULTS = {
     "accSpeedValue": 80,
     "accTargetSpeed": 80,
     "carTimeDisLevel": 0,               # >0 时弹出跟车时距卡片 (1~4格)
+    "lowBatteryWarningColor": 2,        # 261 低电量(0x238)颜色: 2=黄, 3=红
+    "communicationAbnormality": 0,      # 1 时弹出右侧通讯异常弹窗
+    "not261WarningInfoSolutiion": 0,    # 0=旧版非261(centerWarningInfo), 1=新版非261(not261WarningInfoFunctionId)
+    "not261WarningInfoFunctionId": 0,   # 新版非261弹窗ID (如 320 请制动, 1001 低速紧急制动, 1601 模式切换)
+    "centerWarningInfo": 0,             # 旧版非261中央弹窗ID (如 0x1/0x2/0x3/0x2B/0xF6)
+    "modeSwitchType": 2,                # 驾驶模式切换弹窗列表数量: 0=3项, 1=4项, 2=6项
+    "terrainModePreviewIndex": 1,       # 驾驶模式切换弹窗当前高亮索引 (0~5)
+    "phonePromptNeedDisplay": 0,        # 1 时显示蓝牙电话弹窗
+    "phonePromptType": 0,               # 1=呼叫中, 2=来电响铃, 3=通话中, 5=通话结束
+    "callType": 2,                      # 2 时在蓝牙大卡底部显示“接听/挂断”操作键提示
+    "phoneInfoString": "张经理 138****8888",
+    "phoneDomain": "广东 深圳",
+    "callTime": "01:28",
+    "callTimeInvalid": True,
 
     "noaIccLkcLight": 3,                # 1:ICC待命, 2:LKC激活, 3:ICC激活, 7:NOA待命, 8:NOA激活
     "noaIccLkcLightPlan": 0,
@@ -363,6 +377,17 @@ DATA_DEFAULTS = {
     "not261WarningInfoFunctionId": 0,
     "communicationAbnormality": 0,
     "phonePromptNeedDisplay": 0,
+    "maintainDay": 7,                   # 261 保养弹窗剩余天数
+    "maintainDistanceValue": 500,       # 261 保养弹窗剩余里程 (km)
+    "speedWarningValue": 120,
+    "powerGeneratorValue": 3.5,
+    "vehicleSpeedThreshold": 120,
+    "noaOddDist": 200,
+    "mainBelt": 0,
+    "subBelt": 0,
+    "secondRowLeftBelt": 0,
+    "secondRowMidBelt": 0,
+    "secondRowRightBelt": 0,
 
     # 充电与放电
     "chargeNeedDisplay": 0,
@@ -378,7 +403,24 @@ DATA_DEFAULTS = {
     "chargeRemainTimeHour": 0,
     "chargeRemainTimeMin": 26,
     "chargingTitleName": 0,
-    "superChargeType": 0,
+    "superChargeType": 0,               # 0:普通, 1:极速充电(绿), 2:超级闪充(双枪)
+    "chargingPortLightADisplay": 2,     # 0:隐藏, 1:白枪, 2:绿枪
+    "chargingPortLightBDisplay": 0,
+    "superChargePower": 185.0,
+    "superChargePowerDisplay": 1,
+    "superChargeRemainBatSoc": 68.5,
+    "superChargeRemainBatSocDisplay": 1,
+    "chargeTip": 0,
+    "chargePauseTip": 1,
+    "reserveCountDownFlag": 2,          # 1:计划更新中, 2:显示预约开始时间
+    "reserveStartDateType": 1,          # 0:月日, 1:今日, 2:明日
+    "reserveStartMonth": 12,
+    "reserveStartDay": 29,
+    "reserveStartMouthDayDisplay": 1,
+    "reserveStartHour": 23,
+    "reserveStartMin": 0,
+    "reserveStartHourMinDisplay": 1,
+    "safetyBatterySoc": 20,
     "dischargeNeedDisplay": 0,
     "dischargeInterfaceIndex": 1,
     "dischargePower": 3.2,
@@ -387,6 +429,7 @@ DATA_DEFAULTS = {
     "externalDischargeEnergy": 1.8,
     "dischargeEnergyUnit": 0,
     "dischargeRemainTime": 1,
+    "dischargeTips": 0,
 
     # 熄火本次行程总结 (JourneyInfo / Without_Smart_Travel_Left & Right)
     "journeyInterfaceDisplay": 0,
@@ -405,10 +448,63 @@ DATA_DEFAULTS = {
     "safetyBateryDisplay": 0,
     "usingPlanDisplay": 0,
 
-    # 赛道与加速计时器
+    # 赛道模式 (ITAC) 与全屏加速计时器
     "speedUpTimerInterfaceDisplay": 0,
+    "speedUpChronoDisplay": 1,
+    "speedUpChronoSeconds": 0.0,
+    "speedUpLoggerDisplay": 1,
+    "speedUpTipDisplay": 0,
+    "speedUpTipText": 1,
+    "speedUpSpeedUnit": 0,
+    "speedUpAnimStatus": 0,
+    "speedUp50kmBestTimeSecDisplay": 1,
+    "speedUp50kmBestTimeSec": 23,       # 2.3s
+    "speedUp50kmLastTimeSecDisplay": 1,
+    "speedUp50kmLastTimeSec": 26,       # 2.6s
+    "speedUp50kmThisTimeSecDisplay": 1,
+    "speedUp50kmThisTimeSec": 25,       # 2.5s
+    "speedUp100kmBestTimeSecDisplay": 1,
+    "speedUp100kmBestTimeSec": 65,      # 6.5s
+    "speedUp100kmLastTimeSecDisplay": 1,
+    "speedUp100kmLastTimeSec": 71,      # 7.1s
+    "speedUp100kmThisTimeSecDisplay": 1,
+    "speedUp100kmThisTimeSec": 68,      # 6.8s
     "trackModeNeedDisplay": 0,
+    "itacMode": 0,                      # 0:动态速度线+G值+四轮, 1/2:四轮+功率, 3:静态G值+四轮
+    "trackTireDisplay": 1,
+    "trackBatTempColor": 1,             # 1:绿, 2:橙, 3:红
+    "trackFMotorTempColor": 1,
+    "trackRMotorTempColor": 1,
+    "trackLfWheelColor": 1,             # 1:绿, 2:黄, 3:红
+    "trackRfWheelColor": 1,
+    "trackLrWheelColor": 1,
+    "trackRrWheelColor": 1,
+    "accelerateAX": 0.0,
+    "accelerateAY": 0.0,
     "driftModeDisplay": 0,
+
+    # APA 2D 泊车雷达波 (apdPopDisplayStatus: 0=关, 3=车尾后视, 4=车头前视)
+    "apdPopDisplayStatus": 0,
+    "apaFrontAlertDis": 65,
+    "apaFrontAlertDisDisplay": 1,
+    "apaRearAlertDis": 55,
+    "apaRearAlertDisDisplay": 1,
+    "apaLeftFrontRadar": 0,
+    "apaLeftMidFrontRadar": 0,
+    "apaRightMidRadar": 0,
+    "apaRightFrontRadar": 0,
+    "apaRangeFsl": 0,
+    "apaRangeFslm": 0,
+    "apaRangeFsr": 0,
+    "apaRangeFsrm": 0,
+    "apaLeftRearRadar": 0,
+    "apaLeftMidRearRadar": 0,
+    "apaRightMidRearRadar": 0,
+    "apaRightRearRadar": 0,
+    "apaRangeRsl": 0,
+    "apaRangeRslm": 0,
+    "apaRangeRsr": 0,
+    "apaRangeRsrm": 0,
 
     # ================= 8. 方向盘按键消息枚举常量 =================
     "SEND_MSG_ID_LEFT_KEY_MENU_LONG_PRESS": 1,
@@ -588,6 +684,16 @@ def build_mock_datasource_class(extra_rcc_root: str = ""):
     def get_value(self, key, default=0):
         return self._data.get(key, default)
 
+    def force_emit(self, key):
+        """即使数值未变化也强制发射属性变更信号（用于重触发 5 秒自动隐藏的左侧车距等瞬态弹窗）"""
+        sig = getattr(self, f"{key}Changed", None)
+        if sig is not None:
+            try:
+                sig.emit()
+            except Exception:
+                pass
+        self.dataChanged.emit(key, self._data.get(key, 0))
+
     def emit_plugin_msg(self, msg_id, param=0):
         self.pluginMsgReceived.emit(int(msg_id), param)
 
@@ -602,6 +708,7 @@ def build_mock_datasource_class(extra_rcc_root: str = ""):
     attrs["getValue"] = getValue
     attrs["set_value"] = set_value
     attrs["get_value"] = get_value
+    attrs["force_emit"] = force_emit
     attrs["emit_plugin_msg"] = emit_plugin_msg
 
     for key, def_val in all_props.items():

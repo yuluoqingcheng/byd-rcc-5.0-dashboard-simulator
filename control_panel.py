@@ -4,6 +4,7 @@
 支持控制每一个顶栏/底栏元素、每一个指示灯与43路故障轮巡灯、左侧9张卡片、右侧4张卡片、智驾3D、红绿灯、弹窗与充电行程。
 """
 
+import json
 import math
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QTabWidget,
@@ -191,8 +192,9 @@ class ControlPanel(QWidget):
         tabs.addTab(self._wrap_scroll(self._build_core_tab()), "核心表盘")
         tabs.addTab(self._wrap_scroll(self._build_lights_tab()), "全套指示灯")
         tabs.addTab(self._wrap_scroll(self._build_menus_tab()), "左右菜单")
-        tabs.addTab(self._wrap_scroll(self._build_adas_tl_tab()), "🛣️SR车流/智驾")
-        tabs.addTab(self._wrap_scroll(self._build_popup_trip_tab()), "弹窗/充电")
+        tabs.addTab(self._wrap_scroll(self._build_adas_tl_tab()), "🛣️SR/智驾")
+        tabs.addTab(self._wrap_scroll(self._build_popup_trip_tab()), "🔔全区弹窗")
+        tabs.addTab(self._wrap_scroll(self._build_fullscreen_tab()), "⚡特种全屏")
         root.addWidget(tabs, 1)
         self._sync_sr_slot_ui()
 
@@ -238,9 +240,7 @@ class ControlPanel(QWidget):
         ]
         for txt, _ in self._drive_modes:
             self.cb_drive_mode.addItem(txt)
-        self.cb_drive_mode.currentIndexChanged.connect(
-            lambda i: self.ds.set_value("driveMode", self._drive_modes[i][1])
-        )
+        self.cb_drive_mode.currentIndexChanged.connect(self._on_drive_mode_combo_changed)
         gl.addWidget(QLabel("驾驶模式:"), 1, 0)
         gl.addWidget(self.cb_drive_mode, 1, 1)
 
@@ -436,7 +436,54 @@ class ControlPanel(QWidget):
         vl.addWidget(self.cb_odo_type, 9, 1)
         vl.addWidget(self.sp_odo, 9, 2, 1, 2)
 
+        # 底栏低电量 / 低油量红条+图标闪烁告警
+        self.chk_low_bat_alarm = QCheckBox("🪫 底栏低电量红条+闪灯")
+        self.chk_low_bat_alarm.toggled.connect(self._on_low_bat_alarm_toggled)
+        self.chk_low_fuel_alarm = QCheckBox("⛽ 底栏低油量红条+闪灯")
+        self.chk_low_fuel_alarm.toggled.connect(self._on_low_fuel_alarm_toggled)
+        vl.addWidget(self.chk_low_bat_alarm, 10, 0, 1, 2)
+        vl.addWidget(self.chk_low_fuel_alarm, 10, 2, 1, 2)
+
         lay.addWidget(g_val)
+
+        # 4. 🌐 语言与计量单位切换
+        g_unit = QGroupBox("🌐 语言与计量单位 (中/英 · km/mph · kW/HP · °C/°F · 胎压)")
+        ul = QGridLayout(g_unit)
+        ul.setSpacing(4)
+
+        cb_lang = QComboBox()
+        cb_lang.addItems(["简体中文 (1)", "English (2)"])
+        cb_lang.currentIndexChanged.connect(lambda i: self.ds.set_value("language", 1 if i == 0 else 2))
+        ul.addWidget(QLabel("语言:"), 0, 0)
+        ul.addWidget(cb_lang, 0, 1)
+
+        cb_spd_u = QComboBox()
+        cb_spd_u.addItems(["km/h · km (0)", "mph · miles (1)"])
+        cb_spd_u.currentIndexChanged.connect(self._on_speed_unit_changed)
+        ul.addWidget(QLabel("车速/里程:"), 0, 2)
+        ul.addWidget(cb_spd_u, 0, 3)
+
+        cb_pwr_u = QComboBox()
+        cb_pwr_u.addItems(["kW (0)", "HP (1)"])
+        cb_pwr_u.currentIndexChanged.connect(lambda i: self.ds.set_value("powerUnit", int(i)))
+        ul.addWidget(QLabel("功率单位:"), 1, 0)
+        ul.addWidget(cb_pwr_u, 1, 1)
+
+        cb_tmp_u = QComboBox()
+        cb_tmp_u.addItems(["°C 摄氏 (0)", "°F 华氏 (1)"])
+        cb_tmp_u.currentIndexChanged.connect(
+            lambda i: (self.ds.set_value("outsideTemperatureUnit", int(i)), self.ds.set_value("tireTempUnit", int(i)))
+        )
+        ul.addWidget(QLabel("温度单位:"), 1, 2)
+        ul.addWidget(cb_tmp_u, 1, 3)
+
+        cb_tp_u = QComboBox()
+        cb_tp_u.addItems(["bar (1)", "psi (2)", "kPa (3)"])
+        cb_tp_u.currentIndexChanged.connect(lambda i: self.ds.set_value("tirePressureUnit", i + 1))
+        ul.addWidget(QLabel("胎压单位:"), 2, 0)
+        ul.addWidget(cb_tp_u, 2, 1)
+
+        lay.addWidget(g_unit)
         lay.addStretch()
         return w
 
@@ -728,27 +775,83 @@ class ControlPanel(QWidget):
         # 3. 四轮胎压实时调节
         g_tpms = QGroupBox("🛞 四轮胎压数值 (bar) 与低压告警模拟")
         tl = QGridLayout(g_tpms)
-        for idx, (lbl, v_prop, c_prop) in enumerate([
-            ("左前 LF", "lfTirePressureValue", "lfTirePressureColor"),
-            ("右前 RF", "rfTirePressureValue", "rfTirePressureColor"),
-            ("左后 LR", "lrTirePressureValue", "lrTirePressureColor"),
-            ("右后 RR", "rrTirePressureValue", "rrTirePressureColor"),
+        self._tpms_spins = {}
+        for idx, (lbl, v_prop, c_prop, w_prop, f_prop) in enumerate([
+            ("左前 LF", "lfTirePressureValue", "lfTirePressureColor", "lfWheelColor", "lfFlatTire"),
+            ("右前 RF", "rfTirePressureValue", "rfTirePressureColor", "rfWheelColor", "rfFlatTire"),
+            ("左后 LR", "lrTirePressureValue", "lrTirePressureColor", "lrWheelColor", "lrFlatTire"),
+            ("右后 RR", "rrTirePressureValue", "rrTirePressureColor", "rrWheelColor", "rrFlatTire"),
         ]):
             sp = QDoubleSpinBox()
-            sp.setRange(1.0, 3.5)
+            sp.setRange(0.5, 3.5)
             sp.setSingleStep(0.1)
             sp.setDecimals(1)
             sp.setValue(2.5)
-            def _make_tp(vp, cp):
+            self._tpms_spins[v_prop] = sp
+            def _make_tp(vp, cp, wp, fp):
                 def _upd(val):
                     self.ds.set_value(vp, f"{val:.1f}")
-                    self.ds.set_value(cp, 3 if val < 1.8 else (2 if val < 2.1 else 1))
+                    clr = 3 if val < 1.5 else (2 if val < 2.1 else 1)
+                    self.ds.set_value(cp, clr)
+                    self.ds.set_value(wp, clr)
+                    self.ds.set_value(fp, 0 if val < 1.2 else 1)
                 return _upd
-            sp.valueChanged.connect(_make_tp(v_prop, c_prop))
+            sp.valueChanged.connect(_make_tp(v_prop, c_prop, w_prop, f_prop))
             tl.addWidget(QLabel(lbl), idx // 2, (idx % 2) * 2)
             tl.addWidget(sp, idx // 2, (idx % 2) * 2 + 1)
         lay.addWidget(g_tpms)
 
+        # 4. 📊 左侧能耗卡片实时数据 / 能量流工况 / 右侧超速提醒值
+        g_ecard = QGroupBox("📊 左侧能耗卡片数据 / 能量流工况 / 右侧超速提醒")
+        el = QGridLayout(g_ecard)
+        el.setSpacing(4)
+
+        sp_r50_p = QDoubleSpinBox()
+        sp_r50_p.setRange(0.0, 99.9); sp_r50_p.setSingleStep(0.5); sp_r50_p.setValue(13.6)
+        sp_r50_p.valueChanged.connect(lambda v: self.ds.set_value("recent50PowerValue", f"{v:.1f}"))
+        el.addWidget(QLabel("50km电耗:"), 0, 0); el.addWidget(sp_r50_p, 0, 1)
+
+        sp_r50_f = QDoubleSpinBox()
+        sp_r50_f.setRange(0.0, 50.0); sp_r50_f.setSingleStep(0.2); sp_r50_f.setValue(1.2)
+        sp_r50_f.valueChanged.connect(lambda v: self.ds.set_value("recent50FuelValue", f"{v:.1f}"))
+        el.addWidget(QLabel("50km油耗:"), 0, 2); el.addWidget(sp_r50_f, 0, 3)
+
+        sp_inst_f = QDoubleSpinBox()
+        sp_inst_f.setRange(0.0, 50.0); sp_inst_f.setSingleStep(0.5); sp_inst_f.setValue(4.2)
+        sp_inst_f.valueChanged.connect(lambda v: self.ds.set_value("instantFuelConsumeValue", round(v, 1)))
+        el.addWidget(QLabel("瞬时油耗:"), 1, 0); el.addWidget(sp_inst_f, 1, 1)
+
+        sp_acc_p = QDoubleSpinBox()
+        sp_acc_p.setRange(0.0, 99.9); sp_acc_p.setSingleStep(0.5); sp_acc_p.setValue(14.1)
+        sp_acc_p.valueChanged.connect(lambda v: self.ds.set_value("accAvgPowerValue", f"{v:.1f}"))
+        el.addWidget(QLabel("累计电耗:"), 1, 2); el.addWidget(sp_acc_p, 1, 3)
+
+        sp_ext_chg = QDoubleSpinBox()
+        sp_ext_chg.setRange(0.0, 9999.9); sp_ext_chg.setSingleStep(10.0); sp_ext_chg.setValue(385.2)
+        sp_ext_chg.valueChanged.connect(lambda v: self.ds.set_value("externalCharge", f"{v:.1f}"))
+        el.addWidget(QLabel("外接充电:"), 2, 0); el.addWidget(sp_ext_chg, 2, 1)
+
+        sp_spd_rem = QSpinBox()
+        sp_spd_rem.setRange(0, 180); sp_spd_rem.setSingleStep(10); sp_spd_rem.setValue(120)
+        sp_spd_rem.setSpecialValueText("关闭 (0)"); sp_spd_rem.setSuffix(" km/h")
+        sp_spd_rem.valueChanged.connect(lambda v: self.ds.set_value("speedReminder", int(v)))
+        el.addWidget(QLabel("超速提醒:"), 2, 2); el.addWidget(sp_spd_rem, 2, 3)
+
+        ef_row = QHBoxLayout()
+        ef_row.setSpacing(3)
+        for lbl, key in [
+            ("⚡纯电驱动", "ev"),
+            ("🔥混动直驱", "hev"),
+            ("♻️动能回收", "regen"),
+            ("🔋驻车发电", "idle_chg"),
+            ("🏔️四驱双驱", "awd"),
+        ]:
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, k=key: self._apply_energy_flow_preset(k))
+            ef_row.addWidget(b)
+        el.addLayout(ef_row, 3, 0, 1, 4)
+
+        lay.addWidget(g_ecard)
         lay.addStretch()
         return w
 
@@ -825,6 +928,29 @@ class ControlPanel(QWidget):
         chk_sr_plan.setChecked(True)
         chk_sr_plan.toggled.connect(lambda c: self.adas_ds.set_planning_status(c) if self.adas_ds else None)
         pl.addWidget(chk_sr_plan, 5, 2)
+
+        # 知途 W381 / 远境 WS 通道一键测试 ({"instrument_sr": 0/1} 5秒心跳 + 旧版 WS 红绿灯)
+        self.btn_ws_sr_hb = QPushButton('📡 远境WS {"instrument_sr":1}')
+        self.btn_ws_sr_hb.setCheckable(True)
+        self.btn_ws_sr_hb.setToolTip("模拟知途 W381 每 5 秒通过 ws://localhost:8698 发送 {\"instrument_sr\":1}，松开立即发 0")
+        self.btn_ws_sr_hb.toggled.connect(self._on_ws_sr_hb_toggled)
+        self._ws_sr_hb_timer = QTimer(self)
+        self._ws_sr_hb_timer.setInterval(5000)
+        self._ws_sr_hb_timer.timeout.connect(self._send_ws_sr_heartbeat)
+        self._ws_tl_seq = 0
+
+        btn_ws_tl = QPushButton("🚦 发WS红绿灯包")
+        btn_ws_tl.setToolTip("向 ws://localhost:8698 推送一帧旧版红绿灯 JSON（会同步切到 WS 源）")
+        btn_ws_tl.clicked.connect(self._send_ws_traffic_light_packet)
+
+        self.chk_ws_tl_mode = QCheckBox("WS红绿灯源")
+        self.chk_ws_tl_mode.setToolTip("发送 {\"红绿灯数据源\": 1/0} 切换 WS 或原生 SO 红绿灯")
+        self.chk_ws_tl_mode.toggled.connect(
+            lambda c: self.wsBroadcastRequested.emit(json.dumps({"红绿灯数据源": 1 if c else 0}, ensure_ascii=False))
+        )
+        pl.addWidget(self.btn_ws_sr_hb, 6, 0)
+        pl.addWidget(btn_ws_tl, 6, 1)
+        pl.addWidget(self.chk_ws_tl_mode, 6, 2)
         lay.addWidget(g_proj)
 
         # 0. SR 多车道与周围车流模拟工作台 (同时驱动 5.1 仿智驾与原厂高阶 SR 管线!)
@@ -943,7 +1069,8 @@ class ControlPanel(QWidget):
 
         cb_gap = QComboBox()
         cb_gap.addItems(["关闭弹窗 (0)", "1格时距", "2格时距", "3格时距", "4格时距"])
-        cb_gap.currentIndexChanged.connect(lambda i: self.ds.set_value("carTimeDisLevel", i))
+        cb_gap.currentIndexChanged.connect(lambda i: self._trigger_left_distance_popup(i, from_tab4=True))
+        self.cb_gap_tab4 = cb_gap
         al.addWidget(QLabel("跟车时距:"), 2, 0)
         al.addWidget(cb_gap, 2, 1)
 
@@ -1032,6 +1159,11 @@ class ControlPanel(QWidget):
         # 四门两盖与刹车灯
         g_door = QGroupBox("🚪 3D 车门 / 机盖 / 制动灯状态")
         dr = QGridLayout(g_door)
+        self._door_cbs_by_prop = {
+            "leftFrontDoor": [], "rightFrontDoor": [],
+            "leftBackDoor": [], "rightBackDoor": [],
+            "frontHatchDoor": [], "luggageDoor": [],
+        }
         for idx, (lbl, prop) in enumerate([
             ("左前门", "leftFrontDoor"), ("右前门", "rightFrontDoor"),
             ("左后门", "leftBackDoor"), ("右后门", "rightBackDoor"),
@@ -1039,35 +1171,122 @@ class ControlPanel(QWidget):
             ("踩下刹车灯", "brakeBeamState"), ("倒车灯", "backCarBeamState"),
         ]):
             cb = QCheckBox(lbl)
-            cb.toggled.connect(lambda c, p=prop: self.ds.set_value(p, 1 if c else 0))
+            if prop in self._door_cbs_by_prop:
+                self._door_cbs_by_prop[prop].append(cb)
+                cb.toggled.connect(lambda c, p=prop: self._on_door_checkbox_toggled(p, c, from_popup_panel=False))
+            else:
+                cb.toggled.connect(lambda c, p=prop: self.ds.set_value(p, 1 if c else 0))
             dr.addWidget(cb, idx // 4, idx % 4)
         lay.addWidget(g_door)
+
+        # 📷 电子后视镜 / 盲区侧视挖孔模拟
+        g_mir = QGroupBox("📷 左右电子后视镜 / 盲区侧视挖孔模拟")
+        ml = QGridLayout(g_mir)
+        ml.setSpacing(4)
+
+        self.cb_mir_mode = QComboBox()
+        self.cb_mir_mode.addItems(["1 - 原厂信号模式 (mirrorStatus)", "2 - 自定义转向灯/BSD模式"])
+        self.cb_mir_mode.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("mirrorMode", 1 if i == 0 else 2))
+        ml.addWidget(QLabel("后视镜模式:"), 0, 0)
+        ml.addWidget(self.cb_mir_mode, 0, 1, 1, 3)
+
+        mir_btn_row = QHBoxLayout()
+        mir_btn_row.setSpacing(4)
+        for lbl, st in [("关闭(0)", 0), ("👈 左挖孔(1)", 1), ("👉 右挖孔(2)", 2), ("↔️ 双侧(3)", 3)]:
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, s=st: self._set_mirror_status(s))
+            mir_btn_row.addWidget(b)
+        ml.addLayout(mir_btn_row, 1, 0, 1, 4)
+
+        cb_umir = QComboBox()
+        cb_umir.addItems(["0-转向灯双侧", "1-仅转向对应侧", "2-仅响应左灯", "3-仅响应右灯"])
+        cb_umir.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("userMirrorMode", int(i)))
+        chk_bsd_mir = QCheckBox("BSD盲区触发后视镜")
+        chk_bsd_mir.toggled.connect(lambda c: self.clusterPropChanged.emit("bsdMirror", 1 if c else 0))
+        ml.addWidget(QLabel("自定义规则:"), 2, 0)
+        ml.addWidget(cb_umir, 2, 1)
+        ml.addWidget(chk_bsd_mir, 2, 2, 1, 2)
+        lay.addWidget(g_mir)
+
+        # 🅿️ APA 2D 泊车雷达波模拟 (Apa2D.qml)
+        g_apa = QGroupBox("🅿️ APA 2D 泊车雷达波与距离预警模拟")
+        apl = QGridLayout(g_apa)
+        apl.setSpacing(4)
+
+        self.cb_apa_view = QComboBox()
+        self.cb_apa_view.addItems(["关闭 APA 2D (0)", "🔙 车尾后视+后雷达波 (3)", "🔝 车头前视+前雷达波 (4)"])
+        self._apa_vals = [0, 3, 4]
+        self.cb_apa_view.currentIndexChanged.connect(self._on_apa_view_changed)
+        apl.addWidget(QLabel("泊车视图:"), 0, 0)
+        apl.addWidget(self.cb_apa_view, 0, 1, 1, 3)
+
+        self.sl_apa_dist, self.lb_apa_dist = self._add_slider(
+            apl, 1, "障碍物距离(cm)", 15, 150, 55, self._on_apa_dist_changed
+        )
+        lay.addWidget(g_apa)
 
         lay.addStretch()
         return w
 
     # =========================================================================
-    # Tab 5: 弹窗 / 充电 / 放电 / 熄火行程 / 赛道模式
+    # Tab 5: 全区域弹窗（左 / 右 / 中央 / 蓝牙 / 紧急边框）& 全屏特种界面
     # =========================================================================
     def _build_popup_trip_tab(self):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setSpacing(6)
 
-        g_pop = QGroupBox("🔔 261 报警与保养弹窗测试")
+        # 1. ⬅️ 左侧弹窗：ACC/ICC 巡航车间时距 (InterVehicleDistance) + 极限续航左侧 DMS
+        g_left_pop = QGroupBox("⬅️ 左侧弹窗：定速/ACC 巡航车间时距 (1~4格)")
+        lpl = QGridLayout(g_left_pop)
+        lpl.setSpacing(4)
+
+        self._gap_btns = {}
+        for idx, (lbl, lv) in enumerate([
+            ("关闭", 0), ("1格", 1), ("2格", 2), ("3格", 3), ("4格", 4),
+        ]):
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, v=lv: self._trigger_left_distance_popup(v))
+            self._gap_btns[lv] = b
+            lpl.addWidget(b, 0, idx)
+
+        self.chk_gap_pin = QCheckBox("📌 常驻锁定（每4.4s续期，不5秒自动消失）")
+        self.chk_gap_pin.setToolTip("实车车间时距弹窗 5 秒后自动隐藏；勾选后自动续期常驻方便调试左侧 UI")
+        self.chk_gap_pin.toggled.connect(self._on_gap_pin_toggled)
+        lpl.addWidget(self.chk_gap_pin, 1, 0, 1, 4)
+
+        self._gap_pin_timer = QTimer(self)
+        self._gap_pin_timer.setInterval(4400)
+        self._gap_pin_timer.timeout.connect(self._on_gap_pin_tick)
+        self._last_gap_level = 2
+        self._saved_drive_mode = None
+
+        self.btn_left_dms = QPushButton("😴 左侧DMS")
+        self.btn_left_dms.setCheckable(True)
+        self.btn_left_dms.setToolTip("极限续航 (driveMode=0xD) 下 DMS 疲劳弹窗显示在左侧 x=78；再次点击或点左侧“关闭”立即退出并恢复驾驶模式")
+        self.btn_left_dms.toggled.connect(self._on_left_dms_toggled)
+        lpl.addWidget(self.btn_left_dms, 1, 4)
+        lay.addWidget(g_left_pop)
+
+        # 2. ➡️ 右侧弹窗：全部 5 类 261 报警 + 通讯异常 + 蓝牙电话
+        g_pop = QGroupBox("➡️ 右侧弹窗：261报警 / 低电量 / 通讯异常 / 蓝牙电话")
         pl = QGridLayout(g_pop)
+        pl.setSpacing(4)
 
         self.cb_popup = QComboBox()
         self._popup_presets = [
-            ("关闭弹窗 (0x0)", 0x0),
+            ("关闭右侧261弹窗 (0x0)", 0x0),
             ("🔧 黄色扳手-距离保养里程 (0x165)", 0x165),
             ("🔧 黄色扳手-距离保养天数 (0x166)", 0x166),
             ("🔧 黄色扳手-请尽快保养 (0x167)", 0x167),
             ("🔧 EV 保养提醒 (0x198)", 0x198),
             ("🔧 HEV 发动机保养提醒 (0x19A)", 0x19A),
             ("🔧 定期保养提醒 (0x228)", 0x228),
+            ("⚡ 低电量警告-黄 (0x238)", 0x238),
+            ("🪫 低电量严重警告-红 (0x238 红)", -0x238),
             ("🚗 车身车门状态弹窗 (0x13F)", 0x13F),
-            ("🛞 胎温胎压报警弹窗 (0x13E)", 0x13E),
+            ("🛞 胎压报警弹窗 (0x13E)", 0x13E),
+            ("🌡️ 胎温过高报警弹窗 (0x234)", 0x234),
         ]
         for name, _ in self._popup_presets:
             self.cb_popup.addItem(name)
@@ -1080,51 +1299,362 @@ class ControlPanel(QWidget):
         self.ed_hex_pop = QLineEdit("0x165")
         btn_hex = QPushButton("按HEX触发")
         btn_hex.clicked.connect(self._trigger_hex_popup)
-        btn_clr = QPushButton("清除弹窗")
-        btn_clr.clicked.connect(lambda: self.ds.set_value("commonWarningInfoId", 0))
+        btn_clr = QPushButton("清除261")
+        btn_clr.clicked.connect(self._clear_right_261_popups)
         pl.addWidget(self.ed_hex_pop, 1, 0, 1, 2)
         pl.addWidget(btn_hex, 1, 2)
         pl.addWidget(btn_clr, 1, 3)
+
+        self.chk_comm_err = QCheckBox("📡 通讯异常弹窗 (communicationAbnormality=1)")
+        self.chk_comm_err.toggled.connect(self._on_comm_err_toggled)
+        pl.addWidget(self.chk_comm_err, 2, 0, 1, 4)
+
+        self.cb_bt_popup = QComboBox()
+        self._bt_presets = [
+            ("关闭蓝牙电话弹窗", 0),
+            ("📞 蓝牙来电响铃 (右侧大卡 → 5s缩顶栏胶囊)", 2),
+            ("📲 蓝牙正在呼叫 (右侧大卡 → 5s缩顶栏胶囊)", 1),
+            ("🗣️ 蓝牙通话中 (右侧大卡 → 2s缩顶栏胶囊)", 3),
+            ("📵 蓝牙通话结束 (右侧提示)", 5),
+        ]
+        for lbl, _ in self._bt_presets:
+            self.cb_bt_popup.addItem(lbl)
+        self.cb_bt_popup.currentIndexChanged.connect(self._on_bt_popup_changed)
+        pl.addWidget(QLabel("蓝牙电话:"), 3, 0)
+        pl.addWidget(self.cb_bt_popup, 3, 1, 1, 2)
+        btn_bt_re = QPushButton("重发蓝牙")
+        btn_bt_re.setToolTip("蓝牙大卡 5s/2s 缩小为右上角胶囊后，点此可重新弹出右侧大卡")
+        btn_bt_re.clicked.connect(lambda: self._on_bt_popup_changed(self.cb_bt_popup.currentIndex()))
+        pl.addWidget(btn_bt_re, 3, 3)
+
+        # 261 保养天数/里程动态参数 & OFF挡大弹窗预览开关
+        self.sp_maint_dist = QSpinBox()
+        self.sp_maint_dist.setRange(0, 20000); self.sp_maint_dist.setSingleStep(100); self.sp_maint_dist.setValue(500)
+        self.sp_maint_dist.setSuffix(" km")
+        self.sp_maint_dist.valueChanged.connect(lambda v: self.ds.set_value("maintainDistanceValue", int(v)))
+
+        self.sp_maint_day = QSpinBox()
+        self.sp_maint_day.setRange(0, 365); self.sp_maint_day.setValue(7); self.sp_maint_day.setSuffix(" 天")
+        self.sp_maint_day.valueChanged.connect(lambda v: self.ds.set_value("maintainDay", int(v)))
+
+        pl.addWidget(QLabel("保养里程:"), 4, 0)
+        pl.addWidget(self.sp_maint_dist, 4, 1)
+        pl.addWidget(QLabel("保养天数:"), 4, 2)
+        pl.addWidget(self.sp_maint_day, 4, 3)
+
+        self.sp_noa_dist = QSpinBox()
+        self.sp_noa_dist.setRange(0, 5000); self.sp_noa_dist.setSingleStep(50); self.sp_noa_dist.setValue(200)
+        self.sp_noa_dist.setSuffix(" m")
+        self.sp_noa_dist.valueChanged.connect(lambda v: self.ds.set_value("noaOddDist", int(v)))
+
+        self.chk_allow_off_popup = QCheckBox("允许 OFF 挡居中大弹窗")
+        self.chk_allow_off_popup.setToolTip("勾选后在 OFF 挡触发 261 弹窗不会强制切回 ON 挡，可预览 OFF 挡居中放大样式")
+        pl.addWidget(QLabel("NOA距离:"), 5, 0)
+        pl.addWidget(self.sp_noa_dist, 5, 1)
+        pl.addWidget(self.chk_allow_off_popup, 5, 2, 1, 2)
         lay.addWidget(g_pop)
 
-        # 全屏大界面切换：充电 / 放电 / 熄火本次行程 / 赛道模式 / 加速计时
-        g_full = QGroupBox("⚡ 全屏特种界面：充电动画 / 放电 / 熄火行程 / 赛道模式")
-        fl = QGridLayout(g_full)
+        # 2.5 🚪 车身车门 / 前机盖 / 后备箱 / 安全带未系弹窗联动 (0x13F，同步驱动 3D 车模与右侧弹窗)
+        g_door_pop = QGroupBox("🚪 车门 / 机盖 / 后备箱提示模拟 (0x13F · 同步3D车模)")
+        dpl = QVBoxLayout(g_door_pop)
+        dpl.setSpacing(4)
+
+        dp_grid = QGridLayout()
+        dp_grid.setSpacing(4)
+        for idx, (lbl, prop) in enumerate([
+            ("左前门", "leftFrontDoor"), ("右前门", "rightFrontDoor"),
+            ("左后门", "leftBackDoor"), ("右后门", "rightBackDoor"),
+            ("前机盖", "frontHatchDoor"), ("后备箱", "luggageDoor"),
+        ]):
+            cb = QCheckBox(lbl)
+            self._door_cbs_by_prop[prop].append(cb)
+            cb.toggled.connect(lambda c, p=prop: self._on_door_checkbox_toggled(p, c, from_popup_panel=True))
+            dp_grid.addWidget(cb, idx // 4, idx % 4)
+
+        self.chk_door_belts = QCheckBox("主副安全带")
+        self.chk_door_belts.setToolTip("勾选后在 0x13F 车身状态图中点亮主/副驾未系安全带红色小人")
+        self.chk_door_belts.toggled.connect(self._on_door_belts_toggled)
+        dp_grid.addWidget(self.chk_door_belts, 1, 2)
+
+        self.chk_door_auto_13f = QCheckBox("联动弹0x13F")
+        self.chk_door_auto_13f.setChecked(True)
+        self.chk_door_auto_13f.setToolTip("勾选后开关任意车门/机盖/后备箱自动弹出或收回 0x13F 车身状态弹窗")
+        dp_grid.addWidget(self.chk_door_auto_13f, 1, 3)
+
+        self._rear_belt_cbs = {}
+        for col, (lbl, bprop) in enumerate([
+            ("二排左带", "secondRowLeftBelt"),
+            ("二排中带", "secondRowMidBelt"),
+            ("二排右带", "secondRowRightBelt"),
+        ]):
+            cb = QCheckBox(lbl)
+            cb.toggled.connect(lambda c, p=bprop: self._on_rear_belt_toggled(p, c))
+            self._rear_belt_cbs[bprop] = cb
+            dp_grid.addWidget(cb, 2, col)
+        dpl.addLayout(dp_grid)
+
+        dp_btns = QHBoxLayout()
+        dp_btns.setSpacing(4)
+        for lbl, preset_key in [
+            ("🚪 四门全开", "four_doors"),
+            ("🔓 全车六开", "all_six"),
+            ("🔧 机盖开", "hood"),
+            ("🧳 后备箱开", "trunk"),
+            ("✅ 全部关闭", "close_all"),
+        ]:
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, k=preset_key: self._apply_door_preset(k))
+            dp_btns.addWidget(b)
+        dpl.addLayout(dp_btns)
+        lay.addWidget(g_door_pop)
+
+        # 2.6 🛞 胎压 / 胎温异常模拟 (联动 0x13E / 0x234 弹窗与左卡胎压)
+        g_tp_pop = QGroupBox("🛞 胎压 / 胎温异常弹窗模拟 (0x13E / 0x234 · 同步左卡)")
+        tpl = QGridLayout(g_tp_pop)
+        tpl.setSpacing(4)
+
+        self.cb_tp_wheel = QComboBox()
+        self.cb_tp_wheel.addItems(["左前轮 LF", "右前轮 RF", "左后轮 LR", "右后轮 RR", "四轮同时"])
+        tpl.addWidget(QLabel("异常轮胎:"), 0, 0)
+        tpl.addWidget(self.cb_tp_wheel, 0, 1, 1, 3)
+
+        tp_row = QHBoxLayout()
+        tp_row.setSpacing(4)
+        for lbl, mode in [
+            ("🟡 低压黄警", "low"),
+            ("🔴 爆胎红警", "flat"),
+            ("🌡️ 胎温过高", "hot"),
+            ("✅ 恢复正常", "normal"),
+        ]:
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, m=mode: self._apply_tire_alarm_preset(m))
+            tp_row.addWidget(b)
+        tpl.addLayout(tp_row, 1, 0, 1, 4)
+        lay.addWidget(g_tp_pop)
+
+        # 3. ⬆️ 中央弹窗（非261：纯文字 / 图文 / DMS / 新版序列帧 / 模式切换）+ 全屏红边呼吸警示
+        g_center = QGroupBox("⬆️ 中央弹窗 (非261：文字/图文/DMS/序列帧/模式切换) & 红框警示")
+        cl = QGridLayout(g_center)
+        cl.setSpacing(4)
+
+        self.cb_center_pop = QComboBox()
+        # (显示名, solution[0旧/1新], id)
+        self._center_presets = [
+            ("关闭中央非261弹窗", 0, 0x0),
+            ("📝 纯文字 - 请立即接管方向盘 (0x1 · 带红框)", 0, 0x1),
+            ("📝 纯文字 - 请系好安全带 (0x9)", 0, 0x9),
+            ("🖼️ 图文 - 前方碰撞预警 (0x2)", 0, 0x2),
+            ("🖼️ 图文 - AEB 自动紧急制动 (0x3)", 0, 0x3),
+            ("🖼️ 图文 - 请轻扶方向盘 (0x4 · 带红框)", 0, 0x4),
+            ("🖼️ 图文 - 智能领航已退出 (0x5 · 带红框)", 0, 0x5),
+            ("😴 DMS - 重度疲劳驾驶红警 (0x2B)", 0, 0x2B),
+            ("😴 DMS - 疲劳驾驶黄警 (0x2C)", 0, 0x2C),
+            ("👀 DMS - 请专注驾驶勿分心 (0x2D)", 0, 0x2D),
+            ("🎛️ 驾驶模式切换转盘弹窗 (0xF6)", 0, 0xF6),
+            ("🎬 新版序列帧 - 请制动 (New 320)", 1, 320),
+            ("🎬 新版序列帧 - 低速紧急制动中 (New 1001)", 1, 1001),
+        ]
+        for lbl, _, _ in self._center_presets:
+            self.cb_center_pop.addItem(lbl)
+        cl.addWidget(self.cb_center_pop, 0, 0, 1, 3)
+
+        btn_cp = QPushButton("触发中央")
+        btn_cp.clicked.connect(self._trigger_center_popup)
+        cl.addWidget(btn_cp, 0, 3)
+
+        self.chk_emerg_border = QCheckBox("🚨 全屏红色呼吸报警边框")
+        self.chk_emerg_border.toggled.connect(lambda c: self.ds.set_value("camerasOverspeedWarning", 3 if c else 0))
+        btn_clr_all_pop = QPushButton("🧹 一键清空全部左右中弹窗")
+        btn_clr_all_pop.clicked.connect(self._clear_all_popups)
+        cl.addWidget(self.chk_emerg_border, 1, 0, 1, 2)
+        cl.addWidget(btn_clr_all_pop, 1, 2, 1, 2)
+        lay.addWidget(g_center)
+
+        lay.addStretch()
+        return w
+
+    # =========================================================================
+    # Tab 6: ⚡ 特种全屏界面（充电/超充/预约 · 外放电 · 熄火行程 · ITAC赛道 · 加速计时 · 情景模式）
+    # =========================================================================
+    def _build_fullscreen_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(6)
+
+        # 1. ⚡ 充电 / 超充 / 预约充电 / 暂停
+        g_chg = QGroupBox("⚡ 充电 / 双枪超充 / 预约倒计时 / 充电暂停")
+        cl = QGridLayout(g_chg)
+        cl.setSpacing(4)
 
         self.chk_chg = QCheckBox("⚡ 开启充电全屏界面")
         self.chk_chg.toggled.connect(self._on_charge_toggled)
         cb_chg_style = QComboBox()
         cb_chg_style.addItems(["经典充电动画 (0)", "全新流光快充 (1)"])
         cb_chg_style.currentIndexChanged.connect(lambda i: self.clusterPropChanged.emit("chargemod", i))
-        fl.addWidget(self.chk_chg, 0, 0, 1, 2)
-        fl.addWidget(cb_chg_style, 0, 2, 1, 2)
+        cl.addWidget(self.chk_chg, 0, 0, 1, 2)
+        cl.addWidget(cb_chg_style, 0, 2, 1, 2)
 
-        self.chk_dischg = QCheckBox("🔌 开启 VTOL 对外放电界面")
-        self.chk_dischg.toggled.connect(self._on_discharge_toggled)
-        self.chk_trip = QCheckBox("🏁 开启熄火“本次行程”总结")
-        self.chk_trip.toggled.connect(lambda c: self.ds.set_value("journeyInterfaceDisplay", 1 if c else 0))
-        fl.addWidget(self.chk_dischg, 1, 0, 1, 2)
-        fl.addWidget(self.chk_trip, 1, 2, 1, 2)
+        self.cb_chg_stage = QComboBox()
+        self._chg_stages = [
+            ("2 - 充电连接中", 2),
+            ("3 - 正在充电中", 3),
+            ("4 - 充电已完成", 4),
+            ("5 - 充电已暂停", 5),
+            ("7 - 预约充电倒计时", 7),
+        ]
+        for lbl, _ in self._chg_stages:
+            self.cb_chg_stage.addItem(lbl)
+        self.cb_chg_stage.setCurrentIndex(1)
+        self.cb_chg_stage.currentIndexChanged.connect(self._on_chg_stage_changed)
+        cl.addWidget(QLabel("充电阶段:"), 1, 0)
+        cl.addWidget(self.cb_chg_stage, 1, 1)
 
-        # 充电/放电连接动画 -> 进度展示自动过渡定时器（约 2.2 秒，还原实车状态机）
+        self.cb_super_chg = QComboBox()
+        self.cb_super_chg.addItems(["0 - 普通快/慢充", "1 - 极速充电(绿)", "2 - 双枪超级闪充"])
+        self.cb_super_chg.currentIndexChanged.connect(self._on_super_chg_changed)
+        cl.addWidget(QLabel("超充模式:"), 1, 2)
+        cl.addWidget(self.cb_super_chg, 1, 3)
+
+        self.sl_chg_kw, _ = self._add_slider(
+            cl, 2, "充电功率(kW)", 1, 250, 65,
+            lambda v: (self.ds.set_value("chargePower", float(v)), self.ds.set_value("superChargePower", float(v)))
+        )
+
+        cb_chg_tip = QComboBox()
+        self._chg_tips = [
+            ("无底部提示 (0)", 0),
+            ("电池低温预热中 (2)", 2),
+            ("电池高温冷却中 (3)", 3),
+            ("充电桩功率受限 (4)", 4),
+        ]
+        for lbl, _ in self._chg_tips:
+            cb_chg_tip.addItem(lbl)
+        cb_chg_tip.currentIndexChanged.connect(lambda i: self.ds.set_value("chargeTip", self._chg_tips[i][1]))
+        chk_safe_bat = QCheckBox("显示安全电量")
+        chk_safe_bat.toggled.connect(lambda c: self.ds.set_value("safetyBateryDisplay", 1 if c else 0))
+        cl.addWidget(QLabel("充电提示:"), 3, 0)
+        cl.addWidget(cb_chg_tip, 3, 1, 1, 2)
+        cl.addWidget(chk_safe_bat, 3, 3)
+
         self._charge_stage_timer = QTimer(self)
         self._charge_stage_timer.setSingleShot(True)
         self._charge_stage_timer.setInterval(2200)
         self._charge_stage_timer.timeout.connect(self._enter_charging_progress)
+        lay.addWidget(g_chg)
+
+        # 2. 🔌 VTOL 对外放电 & 🏁 熄火行程 & 🌙 情景模式
+        g_dis = QGroupBox("🔌 VTOL 对外放电 / 🏁 熄火行程 / 🌙 情景模式")
+        dl = QGridLayout(g_dis)
+        dl.setSpacing(4)
+
+        self.chk_dischg = QCheckBox("🔌 开启 VTOL 对外放电")
+        self.chk_dischg.toggled.connect(self._on_discharge_toggled)
+        self.cb_dis_stage = QComboBox()
+        self._dis_stages = [("1 - 连接中", 1), ("2 - 放电中", 2), ("3 - 放电结束", 3), ("4 - 放电失败", 4)]
+        for lbl, _ in self._dis_stages:
+            self.cb_dis_stage.addItem(lbl)
+        self.cb_dis_stage.setCurrentIndex(1)
+        self.cb_dis_stage.currentIndexChanged.connect(self._on_dis_stage_changed)
+        dl.addWidget(self.chk_dischg, 0, 0, 1, 2)
+        dl.addWidget(self.cb_dis_stage, 0, 2, 1, 2)
+
+        self._add_slider(
+            dl, 1, "放电功率(0.1kW)", 1, 66, 33,
+            lambda v: self.ds.set_value("dischargePower", round(v / 10.0, 1))
+        )
+
+        self.chk_dis_energy = QCheckBox("显示已放出电量(1.8kWh)")
+        self.chk_dis_energy.toggled.connect(lambda c: self.ds.set_value("exterEnergyDisplay", 1 if c else 0))
+        self.chk_trip = QCheckBox("🏁 熄火“本次行程”总结")
+        self.chk_trip.toggled.connect(lambda c: self.ds.set_value("journeyInterfaceDisplay", 1 if c else 0))
+        dl.addWidget(self.chk_dis_energy, 2, 0, 1, 2)
+        dl.addWidget(self.chk_trip, 2, 2, 1, 2)
+
+        self.chk_scene_bg = QCheckBox("🌙 情景模式黑底 (露营/小憩 sceneModeBg=1)")
+        self.chk_scene_bg.toggled.connect(lambda c: self.ds.set_value("sceneModeBg", 1 if c else 0))
+        dl.addWidget(self.chk_scene_bg, 3, 0, 1, 4)
 
         self._discharge_stage_timer = QTimer(self)
         self._discharge_stage_timer.setSingleShot(True)
         self._discharge_stage_timer.setInterval(2200)
         self._discharge_stage_timer.timeout.connect(self._enter_discharging_progress)
+        lay.addWidget(g_dis)
 
-        chk_track = QCheckBox("🏎️ 开启 ITAC 赛道仪表界面")
-        chk_track.toggled.connect(lambda c: self.ds.set_value("trackModeNeedDisplay", 1 if c else 0))
-        chk_timer = QCheckBox("⏱️ 开启全屏加速计时器")
-        chk_timer.toggled.connect(lambda c: self.ds.set_value("speedUpTimerInterfaceDisplay", 1 if c else 0))
-        fl.addWidget(chk_track, 2, 0, 1, 2)
-        fl.addWidget(chk_timer, 2, 2, 1, 2)
+        # 3. 🏎️ ITAC 赛道仪表模式（四轮/电机/电池温度 + 实时 G 值球）
+        g_itac = QGroupBox("🏎️ ITAC 赛道仪表模式 (四轮/电机/电池温度 & G值球)")
+        il = QGridLayout(g_itac)
+        il.setSpacing(4)
 
-        lay.addWidget(g_full)
+        self.chk_track = QCheckBox("🏎️ 开启 ITAC 赛道仪表")
+        self.chk_track.toggled.connect(self._on_track_toggled)
+        self.cb_itac_mode = QComboBox()
+        self.cb_itac_mode.addItems(["0 - 动态速度线+G值", "1 - 四轮温度+功率表", "3 - 静态G值+四轮"])
+        self._itac_modes = [0, 1, 3]
+        self.cb_itac_mode.currentIndexChanged.connect(lambda i: self.ds.set_value("itacMode", self._itac_modes[i]))
+        il.addWidget(self.chk_track, 0, 0, 1, 2)
+        il.addWidget(self.cb_itac_mode, 0, 2, 1, 2)
+
+        itac_row = QHBoxLayout()
+        itac_row.setSpacing(4)
+        for lbl, tmode in [("🟢 全绿正常", "green"), ("🟡 轮胎/电机升温", "warm"), ("🔴 全车过热红警", "hot")]:
+            b = QPushButton(lbl)
+            b.clicked.connect(lambda _=False, m=tmode: self._apply_itac_temp_preset(m))
+            itac_row.addWidget(b)
+        il.addLayout(itac_row, 1, 0, 1, 4)
+
+        self.sl_g_ax, self.lb_g_ax = self._add_slider(
+            il, 2, "横向G值 AX(0.1G)", -20, 20, 0, lambda v: self.ds.set_value("accelerateAX", round(v / 10.0, 1))
+        )
+        self.sl_g_ay, self.lb_g_ay = self._add_slider(
+            il, 3, "纵向G值 AY(0.1G)", -20, 20, 0, lambda v: self.ds.set_value("accelerateAY", round(v / 10.0, 1))
+        )
+        self.btn_g_demo = QPushButton("🌀 G值球自动过弯绕圈演示")
+        self.btn_g_demo.setCheckable(True)
+        self.btn_g_demo.toggled.connect(self._on_g_demo_toggled)
+        self._g_demo_timer = QTimer(self)
+        self._g_demo_timer.setInterval(60)
+        self._g_demo_timer.timeout.connect(self._on_g_demo_tick)
+        self._g_demo_angle = 0.0
+        il.addWidget(self.btn_g_demo, 4, 0, 1, 4)
+        lay.addWidget(g_itac)
+
+        # 4. ⏱️ 全屏加速计时器（大秒表 / 0-50 & 0-100 成绩板 / 提示语 / 弹射读秒）
+        g_acc = QGroupBox("⏱️ 全屏加速计时器 (0-50 / 0-100 成绩板 & 弹射读秒)")
+        acl = QGridLayout(g_acc)
+        acl.setSpacing(4)
+
+        self.chk_acc_timer = QCheckBox("⏱️ 开启全屏加速计时器")
+        self.chk_acc_timer.toggled.connect(self._on_acc_timer_toggled)
+        self.chk_acc_chrono = QCheckBox("大秒表")
+        self.chk_acc_chrono.setChecked(True)
+        self.chk_acc_chrono.toggled.connect(lambda c: self.ds.set_value("speedUpChronoDisplay", 1 if c else 0))
+        self.chk_acc_log = QCheckBox("成绩记录表")
+        self.chk_acc_log.setChecked(True)
+        self.chk_acc_log.toggled.connect(lambda c: self.ds.set_value("speedUpLoggerDisplay", 1 if c else 0))
+        acl.addWidget(self.chk_acc_timer, 0, 0, 1, 2)
+        acl.addWidget(self.chk_acc_chrono, 0, 2)
+        acl.addWidget(self.chk_acc_log, 0, 3)
+
+        self.cb_acc_tip = QComboBox()
+        self.cb_acc_tip.addItems([
+            "不显示提示语 (0)", "1 - 请在安全路段测试", "2 - 请先刹停至 0",
+            "3 - 请挂入 D 挡", "4 - 电量低动力受限", "5 - 计时已中断",
+            "6 - 建议切 SPORT 模式", "7 - 弹射起步就绪",
+        ])
+        self.cb_acc_tip.currentIndexChanged.connect(self._on_acc_tip_changed)
+        acl.addWidget(QLabel("提示语:"), 1, 0)
+        acl.addWidget(self.cb_acc_tip, 1, 1, 1, 3)
+
+        self.btn_acc_launch = QPushButton("🚀 模拟 0→100 km/h 弹射读秒冲刺")
+        self.btn_acc_launch.setCheckable(True)
+        self.btn_acc_launch.toggled.connect(self._on_acc_launch_toggled)
+        self._acc_launch_timer = QTimer(self)
+        self._acc_launch_timer.setInterval(50)
+        self._acc_launch_timer.timeout.connect(self._on_acc_launch_tick)
+        self._acc_launch_sec = 0.0
+        acl.addWidget(self.btn_acc_launch, 2, 0, 1, 4)
+        lay.addWidget(g_acc)
+
         lay.addStretch()
         return w
 
@@ -1607,27 +2137,416 @@ class ControlPanel(QWidget):
                 self.cb_tl_str.setCurrentIndex(3)
                 self.sp_tl_sec.setValue(26)
 
+    # ---------- 左侧 / 右侧 / 中央 / 蓝牙 全区域弹窗控制 ----------
+    def _ensure_on_for_popup(self, allow_off: bool = False):
+        """触发弹窗时清除会遮挡弹窗的全屏特种界面；allow_off=True 且用户勾选“允许OFF挡居中大弹窗”时保留 OFF 挡"""
+        for chk in (self.chk_chg, self.chk_dischg, self.chk_trip, self.chk_track, self.chk_acc_timer):
+            if hasattr(self, "chk_chg") and chk.isChecked():
+                chk.setChecked(False)
+        self.ds.set_value("journeyInterfaceDisplay", 0)
+        self.ds.set_value("chargeNeedDisplay", 0)
+        self.ds.set_value("dischargeNeedDisplay", 0)
+        self.ds.set_value("trackModeNeedDisplay", 0)
+        self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+        if allow_off and hasattr(self, "chk_allow_off_popup") and self.chk_allow_off_popup.isChecked():
+            return
+        if int(self.ds.get_value("powerGear") or 0) != 2:
+            self.cb_power.blockSignals(True)
+            self.cb_power.setCurrentIndex(0)
+            self.cb_power.blockSignals(False)
+            self.ds.set_value("powerGear", 2)
+            self.clusterPropChanged.emit("isOnDisplayFlag", True)
+
+    def _set_drive_mode_synced(self, dm_val: int):
+        """设置 driveMode 并同步第 1 页驾驶模式下拉框，避免界面与数据源脱节"""
+        dm_val = int(dm_val)
+        self.ds.set_value("driveMode", dm_val)
+        if hasattr(self, "cb_drive_mode") and hasattr(self, "_drive_modes"):
+            for i, (_, v) in enumerate(self._drive_modes):
+                if v == dm_val:
+                    if self.cb_drive_mode.currentIndex() != i:
+                        self.cb_drive_mode.blockSignals(True)
+                        self.cb_drive_mode.setCurrentIndex(i)
+                        self.cb_drive_mode.blockSignals(False)
+                    break
+
+    def _on_drive_mode_combo_changed(self, idx: int):
+        dm_val = self._drive_modes[idx][1]
+        self.ds.set_value("driveMode", dm_val)
+        if dm_val != 0xD:
+            self._saved_drive_mode = None
+            if hasattr(self, "btn_left_dms") and self.btn_left_dms.isChecked():
+                self.btn_left_dms.blockSignals(True)
+                self.btn_left_dms.setChecked(False)
+                self.btn_left_dms.setText("😴 左侧DMS")
+                self.btn_left_dms.blockSignals(False)
+                if int(self.ds.get_value("centerWarningInfo") or 0) == 0x2B:
+                    self.ds.set_value("centerWarningInfo", 0)
+
+    def _exit_left_dms_if_active(self, clear_warning: bool = True):
+        """退出左侧 DMS（恢复进入前的驾驶模式，必要时清除 0x2B 疲劳弹窗）"""
+        was_active = hasattr(self, "btn_left_dms") and self.btn_left_dms.isChecked()
+        if was_active:
+            self.btn_left_dms.blockSignals(True)
+            self.btn_left_dms.setChecked(False)
+            self.btn_left_dms.setText("😴 左侧DMS")
+            self.btn_left_dms.blockSignals(False)
+        if clear_warning and (was_active or int(self.ds.get_value("centerWarningInfo") or 0) == 0x2B):
+            self.ds.set_value("centerWarningInfo", 0)
+        if self._saved_drive_mode is not None:
+            restore = self._saved_drive_mode
+            self._saved_drive_mode = None
+            self._set_drive_mode_synced(restore)
+        elif was_active and int(self.ds.get_value("driveMode") or 1) == 0xD:
+            self._set_drive_mode_synced(1)
+
+    def _trigger_left_distance_popup(self, level: int, from_tab4: bool = False):
+        """触发左侧 ACC/ICC 定速巡航车间时距弹窗 (1~4格；重复点击同一档位也会强制重发信号)"""
+        lv = max(0, min(4, int(level)))
+        # 若此前处于极限续航左侧 DMS，先退出并恢复驾驶模式，否则 CentralArea 处于隐藏态看不到车距弹窗
+        self._exit_left_dms_if_active(clear_warning=True)
+
+        if not from_tab4 and hasattr(self, "cb_gap_tab4"):
+            self.cb_gap_tab4.blockSignals(True)
+            self.cb_gap_tab4.setCurrentIndex(lv)
+            self.cb_gap_tab4.blockSignals(False)
+
+        if lv == 0:
+            self._gap_pin_timer.stop()
+            if self.chk_gap_pin.isChecked():
+                self.chk_gap_pin.blockSignals(True)
+                self.chk_gap_pin.setChecked(False)
+                self.chk_gap_pin.blockSignals(False)
+            self.ds.set_value("carTimeDisLevel", 0)
+            self.ds.force_emit("carTimeDisLevel")
+            return
+
+        self._ensure_on_for_popup()
+        self._last_gap_level = lv
+        # 同步点亮 ACC 图标（若此前被关闭），确保顶部圆环车距徽章也联动显示
+        if int(self.ds.get_value("accIndicatorLight") or 0) == 0:
+            self.ds.set_value("accIndicatorLight", 1)
+            self.ds.set_value("accIndicatorLightColor", 5)
+        self.ds.set_value("carTimeDisLevel", lv)
+        # 关键修复：5 秒自动隐藏后数值仍为 lv，必须 force_emit 才能再次唤醒 CentralArea.onCarTimeDisLevelChanged
+        self.ds.force_emit("carTimeDisLevel")
+        if self.chk_gap_pin.isChecked() and not self._gap_pin_timer.isActive():
+            self._gap_pin_timer.start()
+
+    def _on_gap_pin_toggled(self, checked: bool):
+        if checked:
+            cur = int(self.ds.get_value("carTimeDisLevel") or 0)
+            lv = cur if 1 <= cur <= 4 else self._last_gap_level
+            self._trigger_left_distance_popup(lv)
+            self._gap_pin_timer.start()
+        else:
+            self._gap_pin_timer.stop()
+
+    def _on_gap_pin_tick(self):
+        if not self.chk_gap_pin.isChecked():
+            self._gap_pin_timer.stop()
+            return
+        cur = int(self.ds.get_value("carTimeDisLevel") or 0)
+        if 1 <= cur <= 4:
+            self.ds.force_emit("carTimeDisLevel")
+        else:
+            self._gap_pin_timer.stop()
+
+    def _on_left_dms_toggled(self, checked: bool):
+        """切换 极限续航 (driveMode=0xD) 左侧 DMS 疲劳弹窗：开启 / 再次点击退出并恢复原驾驶模式"""
+        if checked:
+            self._ensure_on_for_popup()
+            self.btn_left_dms.setText("❌ 退出左侧DMS")
+            cur_dm = int(self.ds.get_value("driveMode") or 1)
+            if cur_dm != 0xD:
+                self._saved_drive_mode = cur_dm
+            self._set_drive_mode_synced(0xD)
+            self.ds.set_value("not261WarningInfoSolutiion", 0)
+            self.ds.set_value("not261WarningInfoFunctionId", 0)
+            self.ds.set_value("centerWarningInfo", 0x2B)
+            self.ds.force_emit("centerWarningInfo")
+        else:
+            self.btn_left_dms.setText("😴 左侧DMS")
+            self.ds.set_value("centerWarningInfo", 0)
+            restore = self._saved_drive_mode if self._saved_drive_mode is not None else 1
+            self._saved_drive_mode = None
+            self._set_drive_mode_synced(restore)
+
+    def _trigger_left_dms_popup(self):
+        self.btn_left_dms.setChecked(not self.btn_left_dms.isChecked())
+
     def _trigger_preset_popup(self):
         _, pid = self._popup_presets[self.cb_popup.currentIndex()]
+        if pid == 0:
+            self._clear_right_261_popups()
+            return
+        self._ensure_on_for_popup(allow_off=True)
+        # 互斥清理通讯异常弹窗，避免占用同一右侧弹窗区
+        if self.chk_comm_err.isChecked():
+            self.chk_comm_err.blockSignals(True)
+            self.chk_comm_err.setChecked(False)
+            self.chk_comm_err.blockSignals(False)
+        self.ds.set_value("communicationAbnormality", 0)
+
+        real_pid = pid
+        if pid == 0x238:
+            self.ds.set_value("lowBatteryWarningColor", 2)
+            self.ds.set_value("powerBatterySoc", 12)
+        elif pid == -0x238:
+            real_pid = 0x238
+            self.ds.set_value("lowBatteryWarningColor", 3)
+            self.ds.set_value("powerBatterySoc", 6)
+        elif pid == 0x13F:
+            # 若当前四门两盖和安全带全关，默认打开左前门方便直观看到开门红标（已有自定义开门组合则保留）
+            if not self._any_door_or_belt_open():
+                self._set_doors_state({"leftFrontDoor": 1}, trigger_13f=False)
+
         self.ds.set_value("commonWarningInfoId", 0)
-        QTimer.singleShot(40, lambda: self.ds.set_value("commonWarningInfoId", pid))
+        QTimer.singleShot(40, lambda p=real_pid: self.ds.set_value("commonWarningInfoId", p))
+
+    # ---------- 车门 / 机盖 / 后备箱 0x13F 联动控制 ----------
+    def _any_door_or_belt_open(self) -> bool:
+        for prop in self._door_cbs_by_prop:
+            if int(self.ds.get_value(prop) or 0) != 0:
+                return True
+        for bprop in ("mainBelt", "subBelt", "secondRowLeftBelt", "secondRowMidBelt", "secondRowRightBelt"):
+            if int(self.ds.get_value(bprop) or 0) != 0:
+                return True
+        return False
+
+    def _sync_door_cb_ui(self, prop: str, is_open: bool):
+        for cb in self._door_cbs_by_prop.get(prop, []):
+            if cb.isChecked() != is_open:
+                cb.blockSignals(True)
+                cb.setChecked(is_open)
+                cb.blockSignals(False)
+
+    def _show_or_hide_13f_from_doors(self):
+        if self._any_door_or_belt_open():
+            if self.chk_comm_err.isChecked():
+                self.chk_comm_err.blockSignals(True)
+                self.chk_comm_err.setChecked(False)
+                self.chk_comm_err.blockSignals(False)
+            self.ds.set_value("communicationAbnormality", 0)
+            # 清除全屏遮挡（保留当前 ON/OFF 挡，OFF 挡下 0x13F 也能自动居中放大显示）
+            for chk in (self.chk_chg, self.chk_dischg, self.chk_trip):
+                if chk.isChecked():
+                    chk.setChecked(False)
+            self.ds.set_value("journeyInterfaceDisplay", 0)
+            self.ds.set_value("chargeNeedDisplay", 0)
+            self.ds.set_value("dischargeNeedDisplay", 0)
+            self.ds.set_value("trackModeNeedDisplay", 0)
+            self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+            if int(self.ds.get_value("commonWarningInfoId") or 0) != 0x13F:
+                self.ds.set_value("commonWarningInfoId", 0x13F)
+                # 同步右侧弹窗下拉框显示为 0x13F
+                for idx, (_, pid) in enumerate(self._popup_presets):
+                    if pid == 0x13F:
+                        self.cb_popup.blockSignals(True)
+                        self.cb_popup.setCurrentIndex(idx)
+                        self.cb_popup.blockSignals(False)
+                        break
+        else:
+            if int(self.ds.get_value("commonWarningInfoId") or 0) == 0x13F:
+                self._clear_right_261_popups()
+
+    def _on_door_checkbox_toggled(self, prop: str, checked: bool, from_popup_panel: bool = True):
+        self.ds.set_value(prop, 1 if checked else 0)
+        self._sync_door_cb_ui(prop, bool(checked))
+        if hasattr(self, "chk_door_auto_13f") and self.chk_door_auto_13f.isChecked():
+            self._show_or_hide_13f_from_doors()
+
+    def _on_door_belts_toggled(self, checked: bool):
+        val = 1 if checked else 0
+        self.ds.set_value("mainBelt", val)
+        self.ds.set_value("subBelt", val)
+        if hasattr(self, "chk_door_auto_13f") and self.chk_door_auto_13f.isChecked():
+            self._show_or_hide_13f_from_doors()
+
+    def _on_rear_belt_toggled(self, prop: str, checked: bool):
+        self.ds.set_value(prop, 1 if checked else 0)
+        if hasattr(self, "chk_door_auto_13f") and self.chk_door_auto_13f.isChecked():
+            self._show_or_hide_13f_from_doors()
+
+    def _set_doors_state(self, overrides: dict, belts: bool = None, trigger_13f: bool = True):
+        for prop in self._door_cbs_by_prop:
+            v = 1 if overrides.get(prop, 0) else 0
+            self.ds.set_value(prop, v)
+            self._sync_door_cb_ui(prop, bool(v))
+        if belts is not None:
+            bv = 1 if belts else 0
+            for bprop in ("mainBelt", "subBelt", "secondRowLeftBelt", "secondRowMidBelt", "secondRowRightBelt"):
+                self.ds.set_value(bprop, bv)
+            if hasattr(self, "chk_door_belts") and self.chk_door_belts.isChecked() != bool(bv):
+                self.chk_door_belts.blockSignals(True)
+                self.chk_door_belts.setChecked(bool(bv))
+                self.chk_door_belts.blockSignals(False)
+            for cb in getattr(self, "_rear_belt_cbs", {}).values():
+                if cb.isChecked() != bool(bv):
+                    cb.blockSignals(True)
+                    cb.setChecked(bool(bv))
+                    cb.blockSignals(False)
+        if trigger_13f:
+            self._show_or_hide_13f_from_doors()
+
+    def _apply_door_preset(self, preset_key: str):
+        if preset_key == "four_doors":
+            self._set_doors_state({
+                "leftFrontDoor": 1, "rightFrontDoor": 1,
+                "leftBackDoor": 1, "rightBackDoor": 1,
+                "frontHatchDoor": 0, "luggageDoor": 0,
+            }, trigger_13f=True)
+        elif preset_key == "all_six":
+            self._set_doors_state({
+                "leftFrontDoor": 1, "rightFrontDoor": 1,
+                "leftBackDoor": 1, "rightBackDoor": 1,
+                "frontHatchDoor": 1, "luggageDoor": 1,
+            }, trigger_13f=True)
+        elif preset_key == "hood":
+            self._set_doors_state({"frontHatchDoor": 1}, trigger_13f=True)
+        elif preset_key == "trunk":
+            self._set_doors_state({"luggageDoor": 1}, trigger_13f=True)
+        elif preset_key == "close_all":
+            self._set_doors_state({}, belts=False, trigger_13f=True)
 
     def _trigger_hex_popup(self):
         txt = self.ed_hex_pop.text().strip()
         try:
             pid = int(txt, 16) if txt.lower().startswith("0x") else int(txt)
+            if pid == 0:
+                self._clear_right_261_popups()
+                return
+            self._ensure_on_for_popup(allow_off=True)
+            if self.chk_comm_err.isChecked():
+                self.chk_comm_err.blockSignals(True)
+                self.chk_comm_err.setChecked(False)
+                self.chk_comm_err.blockSignals(False)
+            self.ds.set_value("communicationAbnormality", 0)
             self.ds.set_value("commonWarningInfoId", 0)
-            QTimer.singleShot(40, lambda: self.ds.set_value("commonWarningInfoId", pid))
+            QTimer.singleShot(40, lambda p=pid: self.ds.set_value("commonWarningInfoId", p))
         except ValueError:
             pass
+
+    def _clear_right_261_popups(self):
+        self.ds.set_value("commonWarningInfoId", 0)
+        self.ds.set_value("communicationAbnormality", 0)
+        if self.chk_comm_err.isChecked():
+            self.chk_comm_err.blockSignals(True)
+            self.chk_comm_err.setChecked(False)
+            self.chk_comm_err.blockSignals(False)
+        if self.cb_popup.currentIndex() != 0:
+            self.cb_popup.blockSignals(True)
+            self.cb_popup.setCurrentIndex(0)
+            self.cb_popup.blockSignals(False)
+
+    def _on_comm_err_toggled(self, checked: bool):
+        if checked:
+            self._ensure_on_for_popup(allow_off=True)
+            # CommonCommunicationAbnormality 仅在 commonWarningInfoId === 0 时显示
+            self.ds.set_value("commonWarningInfoId", 0)
+            self.ds.set_value("communicationAbnormality", 1)
+        else:
+            self.ds.set_value("communicationAbnormality", 0)
+
+    def _on_bt_popup_changed(self, idx: int):
+        if not (0 <= idx < len(self._bt_presets)):
+            return
+        _, ptype = self._bt_presets[idx]
+        if ptype == 0:
+            self.ds.set_value("phonePromptNeedDisplay", 0)
+            self.ds.set_value("phonePromptType", 0)
+            return
+
+        self._ensure_on_for_popup()
+        # 蓝牙大卡要求无 261/通讯异常且非全屏导航，否则会自动缩小到右上角胶囊
+        self._clear_right_261_popups()
+        if int(self.ds.get_value("naviType") or 0) == 4:
+            self.ds.set_value("naviType", 2)
+        self.ds.set_value("callType", 2)
+        self.ds.set_value("phoneInfoString", "张经理 138****8888")
+        self.ds.set_value("phoneDomain", "广东 深圳")
+        self.ds.set_value("callTime", "01:28")
+        self.ds.set_value("callTimeInvalid", True)
+        self.ds.set_value("phonePromptType", ptype)
+        self.ds.set_value("phonePromptNeedDisplay", 1)
+        # 强制触发 onPhonePromptTypeChanged 复位 layoutMode="normal" 并重启 5s/2s 缩小计时器
+        self.ds.force_emit("phonePromptType")
+
+    def _trigger_center_popup(self):
+        idx = self.cb_center_pop.currentIndex()
+        if not (0 <= idx < len(self._center_presets)):
+            return
+        _, sol, pid = self._center_presets[idx]
+        if pid == 0:
+            self._exit_left_dms_if_active(clear_warning=True)
+            self.ds.set_value("centerWarningInfo", 0)
+            self.ds.set_value("not261WarningInfoFunctionId", 0)
+            return
+
+        self._ensure_on_for_popup()
+        # 若此前点过“左侧DMS”切到了极限续航，触发普通中央弹窗时恢复正常驾驶模式以居中展示
+        self._exit_left_dms_if_active(clear_warning=False)
+
+        self.ds.set_value("not261WarningInfoSolutiion", sol)
+        if sol == 0:
+            self.ds.set_value("not261WarningInfoFunctionId", 0)
+            if pid == 0xF6:
+                self.ds.set_value("modeSwitchType", 2)
+                nxt = (int(self.ds.get_value("terrainModePreviewIndex") or 0) + 1) % 6
+                self.ds.set_value("terrainModePreviewIndex", nxt)
+            self.ds.set_value("centerWarningInfo", pid)
+            self.ds.force_emit("centerWarningInfo")
+        else:
+            self.ds.set_value("centerWarningInfo", 0)
+            self.ds.set_value("not261WarningInfoFunctionId", pid)
+            self.ds.force_emit("not261WarningInfoFunctionId")
+
+    def _clear_all_popups(self):
+        self._gap_pin_timer.stop()
+        for chk in (self.chk_gap_pin, self.chk_comm_err, self.chk_emerg_border):
+            if chk.isChecked():
+                chk.blockSignals(True)
+                chk.setChecked(False)
+                chk.blockSignals(False)
+        for cb in (self.cb_popup, self.cb_bt_popup, self.cb_center_pop):
+            if cb.currentIndex() != 0:
+                cb.blockSignals(True)
+                cb.setCurrentIndex(0)
+                cb.blockSignals(False)
+        if hasattr(self, "cb_gap_tab4") and self.cb_gap_tab4.currentIndex() != 0:
+            self.cb_gap_tab4.blockSignals(True)
+            self.cb_gap_tab4.setCurrentIndex(0)
+            self.cb_gap_tab4.blockSignals(False)
+
+        self.ds.set_value("carTimeDisLevel", 0)
+        self.ds.force_emit("carTimeDisLevel")
+        self.ds.set_value("commonWarningInfoId", 0)
+        self.ds.set_value("communicationAbnormality", 0)
+        self.ds.set_value("phonePromptNeedDisplay", 0)
+        self.ds.set_value("phonePromptType", 0)
+        self.ds.set_value("centerWarningInfo", 0)
+        self.ds.set_value("not261WarningInfoFunctionId", 0)
+        self.ds.set_value("camerasOverspeedWarning", 0)
+        self._exit_left_dms_if_active(clear_warning=True)
 
     def _clear_fullscreen_overlays(self):
         self.chk_chg.setChecked(False)
         self.chk_dischg.setChecked(False)
         self.chk_trip.setChecked(False)
-        self.ds.set_value("commonWarningInfoId", 0)
+        if hasattr(self, "chk_track"):
+            self.chk_track.setChecked(False)
+        if hasattr(self, "chk_acc_timer"):
+            self.chk_acc_timer.setChecked(False)
+        if hasattr(self, "chk_scene_bg"):
+            self.chk_scene_bg.setChecked(False)
+        if hasattr(self, "_g_demo_timer"):
+            self._g_demo_timer.stop()
+        if hasattr(self, "_acc_launch_timer"):
+            self._acc_launch_timer.stop()
+        self._clear_all_popups()
         self.ds.set_value("trackModeNeedDisplay", 0)
         self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+        self.ds.set_value("sceneModeBg", 0)
 
     # ---------- 一键预设场景 ----------
     def preset_night_elevated(self):
@@ -1870,3 +2789,362 @@ class ControlPanel(QWidget):
                 self.cb_scene.blockSignals(False)
             if hasattr(self, "cb_builtin_sr_cam"):
                 self.builtinSrCamChanged.emit(int(self.cb_builtin_sr_cam.currentIndex()))
+
+    # =========================================================================
+    # 新增全量仿真槽函数（底栏低电/低油 · 单位语言 · 能量流 · 胎压胎温 · 电子后视镜 · WS远境 · APA 2D · 特种全屏）
+    # =========================================================================
+    def _on_low_bat_alarm_toggled(self, checked: bool):
+        if checked:
+            self.ds.set_value("batteryAlarm", 1)
+            self.ds.set_value("lowPowerBatLightColor", 2)
+            self.ds.set_value("lowPowerBatLight", 6)
+            self.sl_soc.setValue(10)
+        else:
+            self.ds.set_value("batteryAlarm", 0)
+            self.ds.set_value("lowPowerBatLightColor", 0)
+            self.ds.set_value("lowPowerBatLight", 0)
+            if self.sl_soc.value() <= 12:
+                self.sl_soc.setValue(86)
+
+    def _on_low_fuel_alarm_toggled(self, checked: bool):
+        if checked:
+            self.ds.set_value("lowFuelAlarm", 1)
+            self.ds.set_value("lowFuelLightColor", 2)
+            self.ds.set_value("lowFuelLight", 6)
+            self.sl_fuel_pct.setValue(8)
+        else:
+            self.ds.set_value("lowFuelAlarm", 0)
+            self.ds.set_value("lowFuelLightColor", 0)
+            self.ds.set_value("lowFuelLight", 0)
+            if self.sl_fuel_pct.value() <= 10:
+                self.sl_fuel_pct.setValue(78)
+
+    def _on_speed_unit_changed(self, idx: int):
+        u = int(idx)
+        for k in ("speedUnit", "odoUnit", "fuelMileUnit", "totalMileUnit", "speedUpSpeedUnit", "speedReminderUnit"):
+            self.ds.set_value(k, u)
+
+    def _apply_energy_flow_preset(self, key: str):
+        # 切到左侧能量流卡片 (idx=7) 方便直观查看动态光流
+        if hasattr(self, "cb_left_card") and self.cb_left_card.currentIndex() != 7:
+            self.cb_left_card.setCurrentIndex(7)
+        if key == "ev":
+            self._set_gear(4)
+            self.ds.set_value("motorConfig", 1)
+            self.ds.set_value("frontMotorColor", 1)
+            self.ds.set_value("rearMotorColor", 0)
+            self.ds.set_value("instantFuelConsumeValue", 0.0)
+            self.sl_speed.setValue(62)
+            self.sl_power.setValue(24)
+            self.sl_eng_rpm.setValue(0)
+            self.ds.set_value("engineEnergyFlowDirection", 0)
+            self.ds.set_value("energyFlowDirection", 1)
+        elif key == "hev":
+            self._set_gear(4)
+            self.ds.set_value("motorConfig", 1)
+            self.ds.set_value("instantFuelConsumeValue", 5.8)
+            self.sl_speed.setValue(96)
+            self.sl_power.setValue(58)
+            self.sl_eng_rpm.setValue(2600)
+            self.ds.set_value("engineEnergyFlowDirection", 3)
+            self.ds.set_value("energyFlowDirection", 1)
+        elif key == "regen":
+            self._set_gear(4)
+            self.ds.set_value("motorConfig", 1)
+            self.ds.set_value("instantFuelConsumeValue", 0.0)
+            self.sl_speed.setValue(55)
+            self.sl_power.setValue(-32)
+            self.sl_eng_rpm.setValue(0)
+            self.ds.set_value("engineEnergyFlowDirection", 0)
+            self.ds.set_value("energyFlowDirection", 4)
+        elif key == "idle_chg":
+            self._set_gear(1)
+            self.ds.set_value("motorConfig", 1)
+            self.ds.set_value("instantFuelConsumeValue", 2.4)
+            self.sl_speed.setValue(0)
+            self.sl_power.setValue(-8)
+            self.sl_eng_rpm.setValue(1800)
+            self.ds.set_value("engineEnergyFlowDirection", 6)
+            self.ds.set_value("energyFlowDirection", 4)
+        elif key == "awd":
+            self._set_gear(4)
+            self.ds.set_value("motorConfig", 3)
+            self.ds.set_value("frontMotorColor", 1)
+            self.ds.set_value("rearMotorColor", 1)
+            self.ds.set_value("instantFuelConsumeValue", 6.5)
+            self.sl_speed.setValue(118)
+            self.sl_power.setValue(125)
+            self.sl_eng_rpm.setValue(3200)
+            self.ds.set_value("engineEnergyFlowDirection", 3)
+            self.ds.set_value("energyFlowDirection", 3)
+
+    def _apply_tire_alarm_preset(self, mode: str):
+        wheels = ["lf", "rf", "lr", "rr"]
+        sel = self.cb_tp_wheel.currentIndex() if hasattr(self, "cb_tp_wheel") else 0
+        targets = wheels if sel == 4 else [wheels[max(0, min(3, sel))]]
+
+        # 先把四轮复原为正常值，再对目标轮施加异常
+        for w in wheels:
+            self.ds.set_value(f"{w}TireNormal", 1)
+            self.ds.set_value(f"{w}FlatTire", 1)
+            self.ds.set_value(f"{w}WheelColor", 1)
+            self.ds.set_value(f"{w}TirePressureColor", 1)
+            self.ds.set_value(f"{w}TireTempColor", 1)
+            self.ds.set_value(f"{w}TirePressureValue", "2.5")
+            self.ds.set_value(f"{w}TireTempValue", "32")
+            sp = getattr(self, "_tpms_spins", {}).get(f"{w}TirePressureValue")
+            if sp is not None:
+                sp.blockSignals(True)
+                sp.setValue(2.5)
+                sp.blockSignals(False)
+
+        if mode == "normal":
+            cur_id = int(self.ds.get_value("commonWarningInfoId") or 0)
+            if cur_id in (0x13E, 0x234):
+                self._clear_right_261_popups()
+            return
+
+        self._ensure_on_for_popup()
+        pop_id = 0x13E
+        for w in targets:
+            sp = getattr(self, "_tpms_spins", {}).get(f"{w}TirePressureValue")
+            if mode == "low":
+                self.ds.set_value(f"{w}TirePressureValue", "1.7")
+                self.ds.set_value(f"{w}WheelColor", 2)
+                self.ds.set_value(f"{w}TirePressureColor", 2)
+                self.ds.set_value(f"{w}FlatTire", 1)
+                if sp is not None:
+                    sp.blockSignals(True); sp.setValue(1.7); sp.blockSignals(False)
+            elif mode == "flat":
+                self.ds.set_value(f"{w}TirePressureValue", "0.8")
+                self.ds.set_value(f"{w}WheelColor", 3)
+                self.ds.set_value(f"{w}TirePressureColor", 3)
+                self.ds.set_value(f"{w}FlatTire", 0)
+                if sp is not None:
+                    sp.blockSignals(True); sp.setValue(0.8); sp.blockSignals(False)
+            elif mode == "hot":
+                pop_id = 0x234
+                self.ds.set_value(f"{w}TireTempValue", "86")
+                self.ds.set_value(f"{w}WheelColor", 3)
+                self.ds.set_value(f"{w}TireTempColor", 3)
+
+        self.ds.set_value("communicationAbnormality", 0)
+        self.ds.set_value("commonWarningInfoId", 0)
+        QTimer.singleShot(40, lambda p=pop_id: self.ds.set_value("commonWarningInfoId", p))
+
+    # ---------- 知途 W381 / 远境 WS 通道测试 ----------
+    def _on_ws_sr_hb_toggled(self, checked: bool):
+        if checked:
+            self.btn_ws_sr_hb.setText('🛑 停止 {"instrument_sr":1}')
+            self._send_ws_sr_heartbeat()
+            self._ws_sr_hb_timer.start()
+        else:
+            self._ws_sr_hb_timer.stop()
+            self.btn_ws_sr_hb.setText('📡 远境WS {"instrument_sr":1}')
+            self.wsBroadcastRequested.emit(json.dumps({"instrument_sr": 0}))
+
+    def _send_ws_sr_heartbeat(self):
+        self.wsBroadcastRequested.emit(json.dumps({"instrument_sr": 1}))
+
+    def _send_ws_traffic_light_packet(self):
+        if not self.chk_ws_tl_mode.isChecked():
+            self.chk_ws_tl_mode.setChecked(True)
+        self._ws_tl_seq += 1
+        sec = self.sp_tl_sec.value() if hasattr(self, "sp_tl_sec") else 22
+        payload = {
+            "type": "trafficLight",
+            "command": 1,
+            "version": 1,
+            "sequence": self._ws_tl_seq,
+            "source": 1,
+            "left": [2, "红灯", 1, 0, max(1, sec - 5), 0, 0],
+            "straight": [1, "绿灯", 2, 0, sec, 0, 0],
+            "right": [0, "", 0, 0, 0, 0, 0],
+        }
+        self.wsBroadcastRequested.emit(json.dumps(payload, ensure_ascii=False))
+
+    # ---------- 电子后视镜挖孔控制 ----------
+    def _set_mirror_status(self, status: int):
+        if hasattr(self, "cb_mir_mode") and self.cb_mir_mode.currentIndex() != 0:
+            self.cb_mir_mode.blockSignals(True)
+            self.cb_mir_mode.setCurrentIndex(0)
+            self.cb_mir_mode.blockSignals(False)
+        self.clusterPropChanged.emit("mirrorMode", 1)
+        self.clusterPropChanged.emit("mirrorStatus", int(status))
+
+    # ---------- APA 2D 泊车雷达波 ----------
+    def _on_apa_view_changed(self, idx: int):
+        val = self._apa_vals[idx] if 0 <= idx < len(self._apa_vals) else 0
+        if val in (3, 4):
+            self._ensure_on_for_popup()
+            self.ds.set_value("adasScene", 0)
+            if int(self.ds.get_value("naviType") or 0) == 4:
+                self.ds.set_value("naviType", 2)
+        self.ds.set_value("apdPopDisplayStatus", val)
+        self._on_apa_dist_changed(self.sl_apa_dist.value())
+
+    def _on_apa_dist_changed(self, dist_cm: int):
+        d = max(15, min(150, int(dist_cm)))
+        # 距离越近，雷达波档位越高 (1..12 主雷达, 1..7 侧雷达)；颜色 1绿 / 2黄 / 3红
+        lvl_main = max(1, min(12, int(round((155 - d) / 11.5))))
+        lvl_side = max(1, min(7, int(round((155 - d) / 19.5))))
+        disp_clr = 3 if d <= 40 else (2 if d <= 80 else 1)
+        st = int(self.ds.get_value("apdPopDisplayStatus") or 0)
+
+        self.ds.set_value("apaFrontAlertDis", d)
+        self.ds.set_value("apaRearAlertDis", d)
+        self.ds.set_value("apaFrontAlertDisDisplay", disp_clr if st == 4 else 0)
+        self.ds.set_value("apaRearAlertDisDisplay", disp_clr if st == 3 else 0)
+
+        f_val = lvl_main if st == 4 else 0
+        fs_val = lvl_side if st == 4 else 0
+        r_val = lvl_main if st == 3 else 0
+        rs_val = lvl_side if st == 3 else 0
+        for k in ("apaLeftFrontRadar", "apaLeftMidFrontRadar", "apaRightMidRadar", "apaRightFrontRadar"):
+            self.ds.set_value(k, f_val)
+        for k in ("apaRangeFsl", "apaRangeFslm", "apaRangeFsr", "apaRangeFsrm"):
+            self.ds.set_value(k, fs_val)
+        for k in ("apaLeftRearRadar", "apaLeftMidRearRadar", "apaRightMidRearRadar", "apaRightRearRadar"):
+            self.ds.set_value(k, r_val)
+        for k in ("apaRangeRsl", "apaRangeRslm", "apaRangeRsr", "apaRangeRsrm"):
+            self.ds.set_value(k, rs_val)
+
+    # ---------- 特种全屏：充电/超充/预约 · 放电 · ITAC 赛道 · 加速计时 ----------
+    def _on_chg_stage_changed(self, idx: int):
+        _, st = self._chg_stages[idx]
+        self._charge_stage_timer.stop()
+        if not self.chk_chg.isChecked():
+            self.chk_chg.blockSignals(True)
+            self.chk_chg.setChecked(True)
+            self.chk_chg.blockSignals(False)
+            self.ds.set_value("chargeNeedDisplay", 1)
+        self.ds.set_value("chargeInterfaceIndex", st)
+        if st == 7:
+            self.ds.set_value("reserveCountDownFlag", 2)
+            self.ds.set_value("reserveStartHourMinDisplay", 1)
+            self.ds.set_value("reserveStartHour", 23)
+            self.ds.set_value("reserveStartMin", 0)
+            self.ds.set_value("reserveStartDateType", 1)
+        elif st == 5:
+            self.ds.set_value("chargePauseTip", 1)
+
+    def _on_super_chg_changed(self, idx: int):
+        self.ds.set_value("superChargeType", int(idx))
+        self.ds.set_value("chargingPortLightADisplay", 2)
+        self.ds.set_value("chargingPortLightBDisplay", 2 if idx == 2 else 0)
+        self.ds.set_value("superChargePowerDisplay", 1)
+        self.ds.set_value("superChargeRemainBatSocDisplay", 1)
+        soc = float(self.ds.get_value("powerBatterySoc") or 68)
+        self.ds.set_value("superChargeRemainBatSoc", soc + 0.5)
+        if idx == 1:
+            self.sl_chg_kw.setValue(120)
+        elif idx == 2:
+            self.sl_chg_kw.setValue(230)
+
+    def _on_dis_stage_changed(self, idx: int):
+        _, st = self._dis_stages[idx]
+        self._discharge_stage_timer.stop()
+        if not self.chk_dischg.isChecked():
+            self.chk_dischg.blockSignals(True)
+            self.chk_dischg.setChecked(True)
+            self.chk_dischg.blockSignals(False)
+            self.ds.set_value("dischargeNeedDisplay", 1)
+        self.ds.set_value("dischargeInterfaceIndex", st)
+        if st in (3, 4):
+            self.chk_dis_energy.setChecked(True)
+
+    def _on_track_toggled(self, checked: bool):
+        if checked:
+            self.chk_chg.setChecked(False)
+            self.chk_dischg.setChecked(False)
+            self.chk_trip.setChecked(False)
+            self.chk_acc_timer.setChecked(False)
+            self.ds.set_value("trackTireDisplay", 1)
+            self.ds.set_value("trackModeNeedDisplay", 1)
+        else:
+            if self.btn_g_demo.isChecked():
+                self.btn_g_demo.setChecked(False)
+            self.ds.set_value("trackModeNeedDisplay", 0)
+
+    def _apply_itac_temp_preset(self, mode: str):
+        if not self.chk_track.isChecked():
+            self.chk_track.setChecked(True)
+        if mode == "green":
+            w, b, m = 1, 1, 1
+        elif mode == "warm":
+            w, b, m = 2, 2, 2
+        else:
+            w, b, m = 3, 3, 3
+        for k in ("trackLfWheelColor", "trackRfWheelColor", "trackLrWheelColor", "trackRrWheelColor"):
+            self.ds.set_value(k, w)
+        self.ds.set_value("trackBatTempColor", b)
+        self.ds.set_value("trackFMotorTempColor", m)
+        self.ds.set_value("trackRMotorTempColor", m)
+
+    def _on_g_demo_toggled(self, checked: bool):
+        if checked:
+            if not self.chk_track.isChecked():
+                self.chk_track.setChecked(True)
+            self.btn_g_demo.setText("⏹️ 停止 G 值球演示")
+            self._g_demo_timer.start()
+        else:
+            self._g_demo_timer.stop()
+            self.btn_g_demo.setText("🌀 G值球自动过弯绕圈演示")
+            self.sl_g_ax.setValue(0)
+            self.sl_g_ay.setValue(0)
+
+    def _on_g_demo_tick(self):
+        self._g_demo_angle += 0.14
+        ax = int(round(12.0 * math.cos(self._g_demo_angle)))
+        ay = int(round(10.0 * math.sin(self._g_demo_angle * 1.3)))
+        self.sl_g_ax.setValue(ax)
+        self.sl_g_ay.setValue(ay)
+
+    def _on_acc_timer_toggled(self, checked: bool):
+        if checked:
+            self.chk_chg.setChecked(False)
+            self.chk_dischg.setChecked(False)
+            self.chk_trip.setChecked(False)
+            self.chk_track.setChecked(False)
+            self.ds.set_value("speedUpChronoDisplay", 1 if self.chk_acc_chrono.isChecked() else 0)
+            self.ds.set_value("speedUpLoggerDisplay", 1 if self.chk_acc_log.isChecked() else 0)
+            self.ds.set_value("speedUpTimerInterfaceDisplay", 1)
+        else:
+            if self.btn_acc_launch.isChecked():
+                self.btn_acc_launch.setChecked(False)
+            self.ds.set_value("speedUpTimerInterfaceDisplay", 0)
+
+    def _on_acc_tip_changed(self, idx: int):
+        if idx == 0:
+            self.ds.set_value("speedUpTipDisplay", 0)
+        else:
+            self.ds.set_value("speedUpTipText", int(idx))
+            self.ds.set_value("speedUpTipDisplay", 1)
+
+    def _on_acc_launch_toggled(self, checked: bool):
+        if checked:
+            if not self.chk_acc_timer.isChecked():
+                self.chk_acc_timer.setChecked(True)
+            self._acc_launch_sec = 0.0
+            self.ds.set_value("speedUpChronoDisplay", 1)
+            self.ds.set_value("speedUpChronoSeconds", 0.0)
+            self.ds.set_value("speedUpAnimStatus", 1)
+            self.btn_acc_launch.setText("⏹️ 停止弹射读秒")
+            self._acc_launch_timer.start()
+        else:
+            self._acc_launch_timer.stop()
+            self.ds.set_value("speedUpAnimStatus", 0)
+            self.btn_acc_launch.setText("🚀 模拟 0→100 km/h 弹射读秒冲刺")
+
+    def _on_acc_launch_tick(self):
+        self._acc_launch_sec += 0.05
+        # 模拟 6.45 秒 0->100 km/h 加速曲线
+        progress = min(1.0, self._acc_launch_sec / 6.45)
+        spd = int(round(100.0 * (progress ** 0.85)))
+        self.ds.set_value("speedUpChronoSeconds", round(self._acc_launch_sec, 2))
+        self.sl_speed.setValue(spd)
+        if 49 <= spd <= 52:
+            self.ds.set_value("speedUp50kmThisTimeSec", int(round(self._acc_launch_sec * 10)))
+        if self._acc_launch_sec >= 6.45:
+            self.ds.set_value("speedUp100kmThisTimeSec", int(round(self._acc_launch_sec * 10)))
+            self.btn_acc_launch.setChecked(False)
