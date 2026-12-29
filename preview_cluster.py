@@ -71,7 +71,7 @@ from sr_simulator import (
     build_sr_target_item_list,
 )
 
-APP_VERSION = "v2.1"
+APP_VERSION = "v2.2"
 
 
 def get_app_data_dir() -> str:
@@ -536,7 +536,7 @@ ZH_TRANSLATIONS = {
     "carInfo_remaining_discharge_time": "预计可放电时长",
     "planToUseCarTitle": "预约用车",
     "itacPower": "功率",
-    # 右侧 261 / 通讯异常 / 蓝牙电话弹窗文案
+    # 右侧 261 / 油电口盖 / 充电枪 / 车窗天窗 / 钥匙 / 通讯异常 / 蓝牙电话弹窗文案
     "warningInfoStr_0x234": "胎温异常，请检查轮胎",
     "warningInfoStr_0x238": "动力电池电量过低，请及时充电",
     "warningInfoStr_cumError": "通讯异常，请检查车辆系统",
@@ -546,24 +546,104 @@ ZH_TRANSLATIONS = {
     "warningInfoStr_0x198": "EV 模式已到保养里程，请尽快保养",
     "warningInfoStr_0x19A": "HEV 发动机已到保养里程，请尽快保养",
     "warningInfoStr_0x228": "请定期前往服务店进行车辆保养",
+    "warningInfoStr_0x162": "请检查加油口盖是否拧紧",
+    "warningInfoStr_0xDE": "油箱口盖已打开",
+    "warningInfoStr_0xDF": "油箱口盖已解锁",
+    "warningInfoStr_0xE0": "油箱泄压中，请稍候",
+    "warningInfoStr_0xE1": "油箱泄压完成，请加油",
+    "warningInfoStr_0x77": "燃油量低，请及时加油",
+    "warningInfoStr_0x9D": "油箱状态异常，请检查加油口盖",
+    "warningInfoStr_0x5F": "充电口盖未关闭，请及时关闭",
+    "warningInfoStr_0x60": "请检查充电口盖或充电连接",
+    "warningInfoStr_0xC0": "充电枪已连接，请拔枪后行驶",
+    "warningInfoStr_0xB6": "请拔下充电枪后启动车辆",
+    "warningInfoStr_0xB7": "请拔下充电枪后挂 D 挡行驶",
+    "warningInfoStr_0x169": "外接充电连接中",
+    "warningInfoStr_0x16E": "充电枪电子锁闭锁失败，请重新插枪",
+    "warningInfoStr_0xA9": "充电接口故障，请检查车外充电设备",
+    "warningInfoStr_0xAA": "车外充电设备异常，请检查",
+    "warningInfoStr_0x231": "充电接地异常，请检查供电线路",
+    "warningInfoStr_0xC3": "天窗未关闭",
+    "warningInfoStr_0xC4": "车窗未关闭",
+    "warningInfoStr_0x7A": "未检测到智能钥匙，请确认钥匙在车内",
+    "warningInfoStr_0x7B": "智能钥匙电量低，请及时更换电池",
+    "warningInfoStr_0x7C": "请将智能钥匙靠近感应区启动车辆",
+    "warningInfoStr_0xD8": "机油油位过低，请及时检查补充",
     "bt_inthecall_str": "正在呼叫...",
     "bt_inActive_str": "通话中",
     "bt_endcall_str": "通话结束",
     "bt_answer_str": "接听",
     "bt_hangup_str": "挂断",
     "bt_redial_str": "重拨",
-    # 中央/左侧非 261 弹窗（纯文字 / 图文 / DMS / 序列帧 / 驾驶模式切换）
+    # 中央/左侧非 261 弹窗（旧版 + 新版 ACC/ICC/NOA 激活退出 / 24宋Pro 脱手 / 变道 / 序列帧 / DMS / 驾驶模式切换）
     "none261InfoStr_0x1": "请立即接管方向盘",
     "none261InfoStr_0x2": "前方碰撞预警，请注意车距",
     "none261InfoStr_0x3": "AEB 自动紧急制动触发",
     "none261InfoStr_0x4": "请轻扶方向盘",
     "none261InfoStr_0x5": "智能领航已退出，请接管车辆",
+    "none261InfoStr_0x6": "请立即握紧方向盘接管车辆",
+    "none261InfoStr_0x7": "手离方向盘过久，领航即将退出",
+    "none261InfoStr_0x8": "前车已起步，请注意行车",
     "none261InfoStr_0x9": "请系好主驾驶安全带",
     "none261InfoStr_0x2B": "检测到重度疲劳驾驶，请尽快停车休息",
     "none261InfoStr_0x2C": "检测到疲劳驾驶，请注意休息",
     "none261InfoStr_0x2D": "请专注前方路况，切勿分心",
+    "none261InfoStr_0x2E": "请勿长时间低头看手机",
+    "none261InfoStr_0x2F": "请勿在驾驶中吸烟",
+    "none261InfoStr_0x30": "请勿在驾驶中接打电话",
+    "none261InfoStr_0x91": "人脸识别中，请正视前方",
+    "none261InfoStr_0x92": "人脸识别失败，请重试",
+    "none261InfoStr_0x93": "人脸识别成功，已切换专属配置",
+    "none261InfoStr_0x94": "摄像头被遮挡，DMS 暂不可用",
+    "none261InfoStr_0xB2": "检测到轻度疲劳，请注意休息",
+    "none261InfoStr_New_1": "自适应巡航(ACC)已激活",
+    "none261InfoStr_New_2": "自适应巡航(ACC)已激活",
+    "none261InfoStr_New_3": "自适应巡航(ACC)已退出",
+    "none261InfoStr_New_4": "智能领航(ICC)已激活",
+    "none261InfoStr_New_5": "智能领航(ICC)已激活",
+    "none261InfoStr_New_6": "请立即接管方向盘",
+    "none261InfoStr_New_7": "智能领航(ICC)暂不可用",
+    "none261InfoStr_New_8": "高快领航(NOA)已激活",
+    "none261InfoStr_New_9": "高快领航(NOA)已降级为智能领航",
+    "none261InfoStr_New_10": "高快领航(NOA)已退出",
+    "none261InfoStr_New_14": "当前条件不满足，领航无法激活",
+    "none261InfoStr_New_19": "车道线不清晰，智能领航降级为 ACC",
+    "none261InfoStr_New_21": "车速超出范围，巡航无法激活",
+    "none261InfoStr_New_22": "请系好安全带后再激活巡航",
+    "none261InfoStr_New_25": "巡航已取消",
+    "none261InfoStr_New_26": "智能领航已退出，请接管车辆",
+    "none261InfoStr_New_30": "请随时准备接管车辆",
+    "none261InfoStr_New_36": "前方弯道，自动减速中",
+    "none261InfoStr_New_300": "正在向左变道",
+    "none261InfoStr_New_301": "正在向右变道",
+    "none261InfoStr_New_302": "变道已取消",
+    "none261InfoStr_New_306": "前方碰撞预警，请注意车距",
+    "none261InfoStr_New_307": "请轻扶方向盘",
+    "none261InfoStr_New_311": "车道偏离预警，请注意修正方向",
+    "none261InfoStr_New_318": "紧急车道保持已触发",
     "none261InfoStr_New_320": "请制动！",
+    "none261InfoStr_New_321": "紧急制动中...",
+    "none261InfoStr_New_323": "拨杆变道已开启",
+    "none261InfoStr_New_324": "目标车道有车，暂无法变道",
+    "none261InfoStr_New_325": "请立即握紧方向盘接管车辆",
+    "none261InfoStr_New_434": "前方 %1 米高快领航即将退出，请准备接管",
+    "none261InfoStr_New_435": "前方 %1 米进入匝道，请注意接管",
+    "none261InfoStr_New_444": "前方 %1 米施工路段，请准备接管",
+    "none261InfoStr_New_445": "前方 %1 米收费站，请准备接管",
+    "none261InfoStr_New_446": "前方 %1 米隧道，请注意驾驶",
+    "none261InfoStr_New_447": "前方 %1 米导航即将结束，请接管",
     "none261InfoStr_New_1001": "低速紧急制动中...",
+    "none261InfoStr_New_1301": "智能泊车辅助运行中...",
+    "none261InfoStr_New_3031": "前车已起步，请踩油门或拨杆恢复巡航",
+    "none261InfoStr_New_3038": "智能领航(ICC)已退出，请接管方向盘",
+    "none261InfoStr_New_3040": "前车已起步",
+    "none261InfoStr_New_4062": "请轻扶方向盘",
+    "none261InfoStr_New_4063": "请轻扶方向盘",
+    "none261InfoStr_New_4064": "请立即握紧方向盘！",
+    "none261InfoStr_New_4065": "请立即接管方向盘！",
+    "none261InfoStr_New_4066": "手离方向盘过久，领航即将退出！",
+    "none261InfoStr_New_4067": "检测到手握方向盘，领航恢复正常",
+    "none261InfoStr_New_4068": "智能领航已降级，请接管车辆",
     "modeEco": "ECO",
     "modeNormal": "NORMAL",
     "modeSport": "SPORT",
@@ -642,6 +722,12 @@ def build_mock_translate_instance(extra_rcc_root: str = ""):
             val = "祝您行车平安"
         elif "maintain" in k.lower() or "maintenance" in k.lower():
             val = "车辆已进入保养周期"
+        elif k.startswith("warningInfoStr_"):
+            val = f"261 报警提示 ({k.split('_')[-1]})"
+        elif k.startswith("none261InfoStr_New_"):
+            val = f"中央智驾提示 (New {k.split('_')[-1]})"
+        elif k.startswith("none261InfoStr_"):
+            val = f"中央提示 ({k.split('_')[-1]})"
         else:
             val = "%1"
 

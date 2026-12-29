@@ -711,8 +711,13 @@ def build_mock_datasource_class(extra_rcc_root: str = ""):
     attrs["force_emit"] = force_emit
     attrs["emit_plugin_msg"] = emit_plugin_msg
 
+    # 允许同时接收整数与实车字符串（例如低油量/低电量时实车 SO 下发 "---"）
+    _variant_props = {"fuelMile", "socMile", "totalMile"}
+
     for key, def_val in all_props.items():
-        if isinstance(def_val, bool):
+        if key in _variant_props:
+            p_type = "QVariant"
+        elif isinstance(def_val, bool):
             p_type = bool
         elif isinstance(def_val, int):
             p_type = int

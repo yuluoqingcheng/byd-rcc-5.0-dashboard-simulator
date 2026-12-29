@@ -436,10 +436,10 @@ class ControlPanel(QWidget):
         vl.addWidget(self.cb_odo_type, 9, 1)
         vl.addWidget(self.sp_odo, 9, 2, 1, 2)
 
-        # 底栏低电量 / 低油量红条+图标闪烁告警
+        # 底栏低电量 / 低油量告警（还原 DM-i 实车低油橙黄常亮 + 红条 + "---"）
         self.chk_low_bat_alarm = QCheckBox("🪫 底栏低电量红条+闪灯")
         self.chk_low_bat_alarm.toggled.connect(self._on_low_bat_alarm_toggled)
-        self.chk_low_fuel_alarm = QCheckBox("⛽ 底栏低油量红条+闪灯")
+        self.chk_low_fuel_alarm = QCheckBox("⛽ 底栏低油量(橙黄常亮+---)")
         self.chk_low_fuel_alarm.toggled.connect(self._on_low_fuel_alarm_toggled)
         vl.addWidget(self.chk_low_bat_alarm, 10, 0, 1, 2)
         vl.addWidget(self.chk_low_fuel_alarm, 10, 2, 1, 2)
@@ -1268,14 +1268,33 @@ class ControlPanel(QWidget):
         lpl.addWidget(self.btn_left_dms, 1, 4)
         lay.addWidget(g_left_pop)
 
-        # 2. ➡️ 右侧弹窗：全部 5 类 261 报警 + 通讯异常 + 蓝牙电话
-        g_pop = QGroupBox("➡️ 右侧弹窗：261报警 / 低电量 / 通讯异常 / 蓝牙电话")
+        # 2. ➡️ 右侧弹窗：全部 5 类 261 报警 + 油电口盖 / 充电枪 / 车窗天窗 + 通讯异常 + 蓝牙电话
+        g_pop = QGroupBox("➡️ 右侧弹窗：261报警 / 油电口盖 / 充电枪 / 低电量 / 蓝牙电话")
         pl = QGridLayout(g_pop)
         pl.setSpacing(4)
 
         self.cb_popup = QComboBox()
         self._popup_presets = [
             ("关闭右侧261弹窗 (0x0)", 0x0),
+            ("⛽ 请检查加油口盖是否拧紧 (0x162)", 0x162),
+            ("⛽ 油箱口盖已打开 (0xDE)", 0xDE),
+            ("🔓 油箱口盖已解锁 (0xDF)", 0xDF),
+            ("💨 油箱泄压中 (0xE0)", 0xE0),
+            ("⛽ 油箱泄压完成，请加油 (0xE1)", 0xE1),
+            ("⛽ 燃油量低，请及时加油 (0x77)", 0x77),
+            ("🔌 充电口盖未关闭，请及时关闭 (0x5F)", 0x5F),
+            ("🔌 请检查充电口盖或充电连接 (0x60)", 0x60),
+            ("⚡ 请拔下充电枪后挂 D 挡行驶 (0xB7)", 0xB7),
+            ("⚡ 充电枪已连接，请拔枪后行驶 (0xC0)", 0xC0),
+            ("⚡ 请拔下充电枪后启动车辆 (0xB6)", 0xB6),
+            ("🔒 充电枪电子锁闭锁失败 (0x16E)", 0x16E),
+            ("🚨 充电接口故障，请检查充电设备 (0xA9)", 0xA9),
+            ("⚠️ 充电接地异常，请检查线路 (0x231)", 0x231),
+            ("🪟 天窗未关闭 (0xC3 · 车型实景)", 0xC3),
+            ("🪟 车窗未关闭 (0xC4 · 车型实景)", 0xC4),
+            ("🔑 未检测到智能钥匙 (0x7A)", 0x7A),
+            ("🔑 智能钥匙电量低 (0x7B)", 0x7B),
+            ("🛢️ 机油油位过低 (0xD8)", 0xD8),
             ("🔧 黄色扳手-距离保养里程 (0x165)", 0x165),
             ("🔧 黄色扳手-距离保养天数 (0x166)", 0x166),
             ("🔧 黄色扳手-请尽快保养 (0x167)", 0x167),
@@ -1296,18 +1315,34 @@ class ControlPanel(QWidget):
         btn_pop.clicked.connect(self._trigger_preset_popup)
         pl.addWidget(btn_pop, 0, 3)
 
-        self.ed_hex_pop = QLineEdit("0x165")
+        # 高频实车口盖 / 充电枪 / 车窗一键快捷按钮
+        row_cap = QHBoxLayout()
+        row_cap.setSpacing(4)
+        for txt, cid in [
+            ("⛽ 查加油口盖", 0x162),
+            ("🔌 忘关充电盖", 0x5F),
+            ("⚡ 忘拔充电枪", 0xB7),
+            ("🪟 忘关车窗", 0xC4),
+            ("🪟 忘关天窗", 0xC3),
+        ]:
+            b_cap = QPushButton(txt)
+            b_cap.setStyleSheet("padding: 3px 5px; font-size: 11px;")
+            b_cap.clicked.connect(lambda _=False, p=cid: self._trigger_261_by_id(p))
+            row_cap.addWidget(b_cap)
+        pl.addLayout(row_cap, 1, 0, 1, 4)
+
+        self.ed_hex_pop = QLineEdit("0x162")
         btn_hex = QPushButton("按HEX触发")
         btn_hex.clicked.connect(self._trigger_hex_popup)
         btn_clr = QPushButton("清除261")
         btn_clr.clicked.connect(self._clear_right_261_popups)
-        pl.addWidget(self.ed_hex_pop, 1, 0, 1, 2)
-        pl.addWidget(btn_hex, 1, 2)
-        pl.addWidget(btn_clr, 1, 3)
+        pl.addWidget(self.ed_hex_pop, 2, 0, 1, 2)
+        pl.addWidget(btn_hex, 2, 2)
+        pl.addWidget(btn_clr, 2, 3)
 
         self.chk_comm_err = QCheckBox("📡 通讯异常弹窗 (communicationAbnormality=1)")
         self.chk_comm_err.toggled.connect(self._on_comm_err_toggled)
-        pl.addWidget(self.chk_comm_err, 2, 0, 1, 4)
+        pl.addWidget(self.chk_comm_err, 3, 0, 1, 4)
 
         self.cb_bt_popup = QComboBox()
         self._bt_presets = [
@@ -1320,12 +1355,12 @@ class ControlPanel(QWidget):
         for lbl, _ in self._bt_presets:
             self.cb_bt_popup.addItem(lbl)
         self.cb_bt_popup.currentIndexChanged.connect(self._on_bt_popup_changed)
-        pl.addWidget(QLabel("蓝牙电话:"), 3, 0)
-        pl.addWidget(self.cb_bt_popup, 3, 1, 1, 2)
+        pl.addWidget(QLabel("蓝牙电话:"), 4, 0)
+        pl.addWidget(self.cb_bt_popup, 4, 1, 1, 2)
         btn_bt_re = QPushButton("重发蓝牙")
         btn_bt_re.setToolTip("蓝牙大卡 5s/2s 缩小为右上角胶囊后，点此可重新弹出右侧大卡")
         btn_bt_re.clicked.connect(lambda: self._on_bt_popup_changed(self.cb_bt_popup.currentIndex()))
-        pl.addWidget(btn_bt_re, 3, 3)
+        pl.addWidget(btn_bt_re, 4, 3)
 
         # 261 保养天数/里程动态参数 & OFF挡大弹窗预览开关
         self.sp_maint_dist = QSpinBox()
@@ -1337,10 +1372,10 @@ class ControlPanel(QWidget):
         self.sp_maint_day.setRange(0, 365); self.sp_maint_day.setValue(7); self.sp_maint_day.setSuffix(" 天")
         self.sp_maint_day.valueChanged.connect(lambda v: self.ds.set_value("maintainDay", int(v)))
 
-        pl.addWidget(QLabel("保养里程:"), 4, 0)
-        pl.addWidget(self.sp_maint_dist, 4, 1)
-        pl.addWidget(QLabel("保养天数:"), 4, 2)
-        pl.addWidget(self.sp_maint_day, 4, 3)
+        pl.addWidget(QLabel("保养里程:"), 5, 0)
+        pl.addWidget(self.sp_maint_dist, 5, 1)
+        pl.addWidget(QLabel("保养天数:"), 5, 2)
+        pl.addWidget(self.sp_maint_day, 5, 3)
 
         self.sp_noa_dist = QSpinBox()
         self.sp_noa_dist.setRange(0, 5000); self.sp_noa_dist.setSingleStep(50); self.sp_noa_dist.setValue(200)
@@ -1349,9 +1384,9 @@ class ControlPanel(QWidget):
 
         self.chk_allow_off_popup = QCheckBox("允许 OFF 挡居中大弹窗")
         self.chk_allow_off_popup.setToolTip("勾选后在 OFF 挡触发 261 弹窗不会强制切回 ON 挡，可预览 OFF 挡居中放大样式")
-        pl.addWidget(QLabel("NOA距离:"), 5, 0)
-        pl.addWidget(self.sp_noa_dist, 5, 1)
-        pl.addWidget(self.chk_allow_off_popup, 5, 2, 1, 2)
+        pl.addWidget(QLabel("NOA距离:"), 6, 0)
+        pl.addWidget(self.sp_noa_dist, 6, 1)
+        pl.addWidget(self.chk_allow_off_popup, 6, 2, 1, 2)
         lay.addWidget(g_pop)
 
         # 2.5 🚪 车身车门 / 前机盖 / 后备箱 / 安全带未系弹窗联动 (0x13F，同步驱动 3D 车模与右侧弹窗)
@@ -1432,8 +1467,8 @@ class ControlPanel(QWidget):
         tpl.addLayout(tp_row, 1, 0, 1, 4)
         lay.addWidget(g_tp_pop)
 
-        # 3. ⬆️ 中央弹窗（非261：纯文字 / 图文 / DMS / 新版序列帧 / 模式切换）+ 全屏红边呼吸警示
-        g_center = QGroupBox("⬆️ 中央弹窗 (非261：文字/图文/DMS/序列帧/模式切换) & 红框警示")
+        # 3. ⬆️ 中央弹窗（非261：ACC/ICC/NOA激活退出 / 24宋Pro脱手 / 文字 / 图文 / DMS / 序列帧 / 模式切换）+ 全屏红边呼吸警示
+        g_center = QGroupBox("⬆️ 中央弹窗 (ACC/ICC/NOA激活退出 · 脱手接管 · 图文/DMS/序列帧) & 红框")
         cl = QGridLayout(g_center)
         cl.setSpacing(4)
 
@@ -1441,18 +1476,39 @@ class ControlPanel(QWidget):
         # (显示名, solution[0旧/1新], id)
         self._center_presets = [
             ("关闭中央非261弹窗", 0, 0x0),
-            ("📝 纯文字 - 请立即接管方向盘 (0x1 · 带红框)", 0, 0x1),
-            ("📝 纯文字 - 请系好安全带 (0x9)", 0, 0x9),
-            ("🖼️ 图文 - 前方碰撞预警 (0x2)", 0, 0x2),
-            ("🖼️ 图文 - AEB 自动紧急制动 (0x3)", 0, 0x3),
-            ("🖼️ 图文 - 请轻扶方向盘 (0x4 · 带红框)", 0, 0x4),
-            ("🖼️ 图文 - 智能领航已退出 (0x5 · 带红框)", 0, 0x5),
+            ("🟢 ACC 自适应巡航已激活 (New 3036)", 1, 3036),
+            ("⚪ ACC 自适应巡航已退出 (New 3037)", 1, 3037),
+            ("🔵 ICC 智能领航已激活 (New 3039)", 1, 3039),
+            ("🔴 ICC 智能领航已退出-红手 (New 3038)", 1, 3038),
+            ("🟡 ICC 降级为 ACC 巡航 (New 3025)", 1, 3025),
+            ("🟣 NOA 高快领航已激活 (New 8)", 1, 8),
+            ("🟣 NOA 降级为智能领航 (New 9)", 1, 9),
+            ("⚪ NOA 高快领航已退出 (New 10)", 1, 10),
+            ("📏 前方 X 米 NOA 即将退出 (New 434 · 联动距离)", 1, 434),
+            ("🚗 前车已起步恢复巡航 (New 3031)", 1, 3031),
+            ("🚫 巡航已取消 (New 3051)", 1, 3051),
+            ("⚠️ 条件不满足，领航无法激活 (New 3052)", 1, 3052),
+            ("🖐️ 24宋Pro 脱手阶段一-白手轻扶 (New 4062)", 1, 4062),
+            ("🚨 24宋Pro 脱手阶段二-红手接管 (New 4064)", 1, 4064),
+            ("🚨 请立即握紧方向盘-红手红框 (New 3065)", 1, 3065),
+            ("⬅️ 正在向左变道 (New 300)", 1, 300),
+            ("➡️ 正在向右变道 (New 301)", 1, 301),
+            ("⚠️ 车道偏离预警 (New 3011 · 红框)", 1, 3011),
+            ("⚠️ 紧急车道保持触发 (New 3008 · 红框)", 1, 3008),
+            ("📝 旧版纯文字 - 请立即接管方向盘 (0x1 · 红框)", 0, 0x1),
+            ("📝 旧版纯文字 - 请系好安全带 (0x9)", 0, 0x9),
+            ("🖼️ 旧版图文 - 前方碰撞预警 (0x2)", 0, 0x2),
+            ("🖼️ 旧版图文 - AEB 自动紧急制动 (0x3)", 0, 0x3),
+            ("🖼️ 旧版图文 - 请轻扶方向盘 (0x4 · 红框)", 0, 0x4),
+            ("🖼️ 旧版图文 - 智能领航已退出 (0x5 · 红框)", 0, 0x5),
             ("😴 DMS - 重度疲劳驾驶红警 (0x2B)", 0, 0x2B),
             ("😴 DMS - 疲劳驾驶黄警 (0x2C)", 0, 0x2C),
             ("👀 DMS - 请专注驾驶勿分心 (0x2D)", 0, 0x2D),
             ("🎛️ 驾驶模式切换转盘弹窗 (0xF6)", 0, 0xF6),
             ("🎬 新版序列帧 - 请制动 (New 320)", 1, 320),
+            ("🎬 新版序列帧 - 紧急制动中 (New 321)", 1, 321),
             ("🎬 新版序列帧 - 低速紧急制动中 (New 1001)", 1, 1001),
+            ("🎬 新版序列帧 - 智能泊车辅助 (New 1301)", 1, 1301),
         ]
         for lbl, _, _ in self._center_presets:
             self.cb_center_pop.addItem(lbl)
@@ -1462,12 +1518,43 @@ class ControlPanel(QWidget):
         btn_cp.clicked.connect(self._trigger_center_popup)
         cl.addWidget(btn_cp, 0, 3)
 
+        # 高频智驾中央弹窗一键按钮栏（ACC/ICC 激活退出 + 24宋Pro 脱手白手/红手）
+        row_adas_pop = QHBoxLayout()
+        row_adas_pop.setSpacing(4)
+        for txt, sol, pid in [
+            ("🟢 ACC激活", 1, 3036),
+            ("⚪ ACC退出", 1, 3037),
+            ("🔵 ICC激活", 1, 3039),
+            ("🔴 ICC退出", 1, 3038),
+            ("🖐️ 白手轻扶", 1, 4062),
+            ("🚨 红手接管", 1, 4064),
+        ]:
+            b_ap = QPushButton(txt)
+            b_ap.setStyleSheet("padding: 3px 4px; font-size: 11px;")
+            b_ap.clicked.connect(lambda _=False, s=sol, p=pid: self._trigger_center_by_id(s, p))
+            row_adas_pop.addWidget(b_ap)
+        cl.addLayout(row_adas_pop, 1, 0, 1, 4)
+
+        # 中央自定义 ID 触发（支持新版十进制与旧版 HEX）
+        self.cb_center_sol = QComboBox()
+        self.cb_center_sol.addItems(["新版 New (sol=1)", "旧版 (sol=0)"])
+        self.ed_center_id = QLineEdit("3039")
+        self.ed_center_id.setPlaceholderText("如 3036 / 4062 / 0x5")
+        btn_c_id = QPushButton("按ID触发")
+        btn_c_id.clicked.connect(self._trigger_center_custom_id)
+        btn_c_clr = QPushButton("清除中央")
+        btn_c_clr.clicked.connect(lambda: self._trigger_center_by_id(0, 0))
+        cl.addWidget(self.cb_center_sol, 2, 0)
+        cl.addWidget(self.ed_center_id, 2, 1)
+        cl.addWidget(btn_c_id, 2, 2)
+        cl.addWidget(btn_c_clr, 2, 3)
+
         self.chk_emerg_border = QCheckBox("🚨 全屏红色呼吸报警边框")
         self.chk_emerg_border.toggled.connect(lambda c: self.ds.set_value("camerasOverspeedWarning", 3 if c else 0))
         btn_clr_all_pop = QPushButton("🧹 一键清空全部左右中弹窗")
         btn_clr_all_pop.clicked.connect(self._clear_all_popups)
-        cl.addWidget(self.chk_emerg_border, 1, 0, 1, 2)
-        cl.addWidget(btn_clr_all_pop, 1, 2, 1, 2)
+        cl.addWidget(self.chk_emerg_border, 3, 0, 1, 2)
+        cl.addWidget(btn_clr_all_pop, 3, 2, 1, 2)
         lay.addWidget(g_center)
 
         lay.addStretch()
@@ -2275,13 +2362,18 @@ class ControlPanel(QWidget):
     def _trigger_left_dms_popup(self):
         self.btn_left_dms.setChecked(not self.btn_left_dms.isChecked())
 
-    def _trigger_preset_popup(self):
-        _, pid = self._popup_presets[self.cb_popup.currentIndex()]
+    def _trigger_261_by_id(self, pid: int):
+        """按 261 ID 触发右侧弹窗，并同步下拉框与 HEX 输入框"""
+        for idx, (_, p) in enumerate(self._popup_presets):
+            if p == pid:
+                self.cb_popup.setCurrentIndex(idx)
+                break
+        if pid > 0:
+            self.ed_hex_pop.setText(hex(pid))
         if pid == 0:
             self._clear_right_261_popups()
             return
         self._ensure_on_for_popup(allow_off=True)
-        # 互斥清理通讯异常弹窗，避免占用同一右侧弹窗区
         if self.chk_comm_err.isChecked():
             self.chk_comm_err.blockSignals(True)
             self.chk_comm_err.setChecked(False)
@@ -2297,12 +2389,15 @@ class ControlPanel(QWidget):
             self.ds.set_value("lowBatteryWarningColor", 3)
             self.ds.set_value("powerBatterySoc", 6)
         elif pid == 0x13F:
-            # 若当前四门两盖和安全带全关，默认打开左前门方便直观看到开门红标（已有自定义开门组合则保留）
             if not self._any_door_or_belt_open():
                 self._set_doors_state({"leftFrontDoor": 1}, trigger_13f=False)
 
         self.ds.set_value("commonWarningInfoId", 0)
         QTimer.singleShot(40, lambda p=real_pid: self.ds.set_value("commonWarningInfoId", p))
+
+    def _trigger_preset_popup(self):
+        _, pid = self._popup_presets[self.cb_popup.currentIndex()]
+        self._trigger_261_by_id(pid)
 
     # ---------- 车门 / 机盖 / 后备箱 0x13F 联动控制 ----------
     def _any_door_or_belt_open(self) -> bool:
@@ -2472,16 +2567,20 @@ class ControlPanel(QWidget):
         # 强制触发 onPhonePromptTypeChanged 复位 layoutMode="normal" 并重启 5s/2s 缩小计时器
         self.ds.force_emit("phonePromptType")
 
-    def _trigger_center_popup(self):
-        idx = self.cb_center_pop.currentIndex()
-        if not (0 <= idx < len(self._center_presets)):
-            return
-        _, sol, pid = self._center_presets[idx]
+    def _trigger_center_by_id(self, sol: int, pid: int):
+        """按 (sol, pid) 触发中央非 261 弹窗（兼容旧版 sol=0 与新版 sol=1），并同步下拉框与输入框"""
+        for idx, (_, s, p) in enumerate(self._center_presets):
+            if s == sol and p == pid:
+                self.cb_center_pop.setCurrentIndex(idx)
+                break
         if pid == 0:
             self._exit_left_dms_if_active(clear_warning=True)
             self.ds.set_value("centerWarningInfo", 0)
             self.ds.set_value("not261WarningInfoFunctionId", 0)
             return
+
+        self.cb_center_sol.setCurrentIndex(0 if sol == 1 else 1)
+        self.ed_center_id.setText(str(pid) if sol == 1 else hex(pid))
 
         self._ensure_on_for_popup()
         # 若此前点过“左侧DMS”切到了极限续航，触发普通中央弹窗时恢复正常驾驶模式以居中展示
@@ -2500,6 +2599,24 @@ class ControlPanel(QWidget):
             self.ds.set_value("centerWarningInfo", 0)
             self.ds.set_value("not261WarningInfoFunctionId", pid)
             self.ds.force_emit("not261WarningInfoFunctionId")
+
+    def _trigger_center_popup(self):
+        idx = self.cb_center_pop.currentIndex()
+        if not (0 <= idx < len(self._center_presets)):
+            return
+        _, sol, pid = self._center_presets[idx]
+        self._trigger_center_by_id(sol, pid)
+
+    def _trigger_center_custom_id(self):
+        txt = self.ed_center_id.text().strip()
+        if not txt:
+            return
+        try:
+            pid = int(txt, 16) if txt.lower().startswith("0x") else int(txt, 10)
+        except ValueError:
+            return
+        sol = 1 if self.cb_center_sol.currentIndex() == 0 else 0
+        self._trigger_center_by_id(sol, pid)
 
     def _clear_all_popups(self):
         self._gap_pin_timer.stop()
@@ -2588,8 +2705,7 @@ class ControlPanel(QWidget):
 
     def preset_maintenance_popup(self):
         self._clear_fullscreen_overlays()
-        self.cb_popup.setCurrentIndex(1)
-        self._trigger_preset_popup()
+        self._trigger_261_by_id(0x165)
 
     def preset_power_off_trip(self):
         self.demo_power_off_summary()
@@ -2810,14 +2926,17 @@ class ControlPanel(QWidget):
         if checked:
             self.ds.set_value("lowFuelAlarm", 1)
             self.ds.set_value("lowFuelLightColor", 2)
-            self.ds.set_value("lowFuelLight", 6)
+            # 实车 DM-i 低油量常态为橙黄油标常亮 (1) + 燃油续航显示 "---"
+            self.ds.set_value("lowFuelLight", 1)
             self.sl_fuel_pct.setValue(8)
+            self.ds.set_value("fuelMile", "---")
         else:
             self.ds.set_value("lowFuelAlarm", 0)
             self.ds.set_value("lowFuelLightColor", 0)
             self.ds.set_value("lowFuelLight", 0)
             if self.sl_fuel_pct.value() <= 10:
                 self.sl_fuel_pct.setValue(78)
+            self.ds.set_value("fuelMile", int(self.sl_fuel_mile.value()))
 
     def _on_speed_unit_changed(self, idx: int):
         u = int(idx)
